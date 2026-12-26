@@ -50,6 +50,60 @@ struct StereoHFPTests {
         }
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func failedReleaseKeepsItsSnapshotUntilEveryWriteSucceeds(quitting: Bool, wantedAgain: Bool) {
+        for formatChanged in [false, true] {
+            var state = clamped()
+            var attempts: [StereoHFP.Command] = []
+            let result = state.advance(
+                device: pods, wanted: false, profile: call, audio: silent,
+                playing: quitting, recording: quitting, now: 1.1, quitting: quitting
+            ) { command in
+                attempts.append(command)
+                return formatChanged ? .formatReleased : .failure
+            }
+            #expect(result == .unavailable)
+            #expect(state.headset == pods)
+            let reused = StereoHFP.Headset(output: pods.output, uid: "other", input: pods.input)
+            _ = state.advance(device: reused, wanted: false, profile: .music, audio: silent,
+                              playing: false, recording: false, now: 1.2, quitting: true) { _ in
+                Issue.record("A replacement device must never receive the previous headset's levels")
+                return .success
+            }
+            for success in [false, true] {
+                let status = state.advance(
+                    device: pods, wanted: wantedAgain, profile: .music, audio: silent,
+                    playing: false, recording: false, now: success ? 3 : 2, quitting: false
+                ) { command in
+                    attempts.append(command)
+                    return success ? .success : .failure
+                }
+                #expect(status == (success ? .disabled : .unavailable))
+                #expect(state.headset == (success ? nil : pods))
+            }
+            let retry: StereoHFP.Command = formatChanged ? .restore(initial) : .release(initial)
+            #expect(attempts == [.release(initial), retry, retry])
+        }
+    }
+
+    @Test func failedSilenceDoesNotPostponeOrLoseRestoration() {
+        var state = StereoHFP()
+        _ = state.step(device: pods, wanted: true, profile: .music, audio: initial, playing: false, recording: false, now: 0)
+        var commands: [StereoHFP.Command] = []
+        for time in [1.0, 1.5, 2.2, 2.3] {
+            let status = state.advance(
+                device: pods, wanted: true, profile: call, audio: silent,
+                playing: true, recording: true, now: time, quitting: false
+            ) { command in
+                commands.append(command)
+                return time < 2.3 ? .failure : .success
+            }
+            #expect(status == (time < 2.3 ? .unavailable : .active))
+            #expect(state.restoreDeadline == (time < 2.3 ? 2.2 : nil))
+        }
+        #expect(commands == [.silence, .silence, .restore(initial), .restore(initial)])
+    }
+
     @Test func interruptedBeforeTheFirstHandsFreeSample() {
         for profile in [call, .unknown, .handsFree(stereo: false)] {
             var state = StereoHFP()

@@ -37,20 +37,62 @@ package struct StereoHFP: Sendable {
         case release(Audio?)
     }
 
+    package enum Completion: Sendable {
+        case success, failure, formatReleased
+    }
+
     package private(set) var headset: Headset?
     private var saved: Audio?
+    private var pendingRelease: Command?
     package private(set) var restoreDeadline: TimeInterval?
     private var settled = false
 
     package init() {}
 
-    package mutating func step(
+    package mutating func advance(
+        device: Headset, wanted: Bool, profile: Profile, audio: Audio?,
+        playing: Bool, recording: Bool, now: TimeInterval, quitting: Bool,
+        perform: (Command) -> Completion
+    ) -> AirPodsStatus {
+        var next = self
+        let (status, command) = next.step(
+            device: device, wanted: wanted, profile: profile, audio: audio,
+            playing: playing, recording: recording, now: now, quitting: quitting
+        )
+        if let command {
+            let completion = perform(command)
+            guard completion == .success else {
+                switch command {
+                case .release(let audio):
+                    if completion == .formatReleased, let audio {
+                        pendingRelease = .restore(audio)
+                    } else {
+                        pendingRelease = command
+                    }
+                case .silence:
+                    // A failed write can leave one channel silent.
+                    restoreDeadline = next.restoreDeadline
+                case .arm, .restore:
+                    break
+                }
+                return .unavailable
+            }
+        }
+        self = next
+        return status
+    }
+
+    mutating func step(
         device: Headset, wanted: Bool, profile: Profile, audio: Audio?,
         playing: Bool, recording: Bool, now: TimeInterval, quitting: Bool = false
     ) -> (AirPodsStatus, Command?) {
         let waiting: AirPodsStatus? = playing ? .waitingForPlaybackPause : recording ? .waitingForMicrophonePause : nil
         if let headset, let saved {
             guard device == headset else { return (.unavailable, nil) }
+            if let pendingRelease {
+                self = Self()
+                return (.disabled, pendingRelease)
+            }
             if !wanted || quitting {
                 if !quitting, let waiting {
                     if restoreDeadline != nil {

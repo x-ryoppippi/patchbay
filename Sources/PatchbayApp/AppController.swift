@@ -171,6 +171,15 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
         updateTask?.cancel()
         updateTimer?.invalidate()
         Task {
+            let restored = await withCheckedContinuation { continuation in
+                activityQueue.async { [audio] in
+                    continuation.resume(returning: audio.releaseAirPods())
+                }
+            }
+            guard restored else {
+                cancelTermination("Could not restore AirPods audio. Try quitting again.")
+                return
+            }
             if let staged = stagedUpdate {
                 stagedUpdate = nil
                 do {
@@ -179,23 +188,31 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
                     }.value
                 } catch {
                     if restartToUpdate {
-                        terminating = false
-                        restartToUpdate = false
-                        model.updates?.installationFailed(Self.updateMessage(error))
-                        scheduleUpdates()
-                        if model.shown { renderPicker() }
-                        NSApp.reply(toApplicationShouldTerminate: false)
+                        cancelTermination(Self.updateMessage(error))
                         return
                     }
                 }
             }
             activityTimer?.invalidate()
-            activityQueue.async { [audio] in
-                audio.releaseAirPods()
-                DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) }
-            }
+            NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    private func cancelTermination(_ message: String) {
+        terminating = false
+        restartToUpdate = false
+        switch model.updates?.status {
+        case .installing, .checking, .downloading:
+            stagedUpdate = nil
+            model.updates?.installationFailed(message)
+        default: break
+        }
+        scheduleUpdates()
+        NSApp.reply(toApplicationShouldTerminate: false)
+        if !model.shown { openPicker(click: nil) }
+        model.problem = message
+        renderPicker()
     }
 
     private func startUpdater() {

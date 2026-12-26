@@ -7,29 +7,26 @@ final class AirPodsStereoHFP: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.ryoppippi.patchbay.stereo-hfp")
     private var state = StereoHFP()
     private var enabled = false
-    private var stopped = false
     private var listeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
     private let system = AudioObjectID(kAudioObjectSystemObject)
     private let outputScope = kAudioObjectPropertyScopeOutput
 
     func step(enabled: Bool) -> (UInt32, String)? {
         queue.sync {
-            guard !stopped else { return nil }
             self.enabled = enabled
             return advance()
         }
     }
 
-    func stop() {
+    func stop() -> Bool {
         queue.sync {
-            stopped = true
             enabled = false
-            _ = advance()
-            if let device = state.headset { stopListening(device.output) }
+            _ = advance(quitting: true)
+            return state.headset == nil
         }
     }
 
-    private func advance() -> (UInt32, String)? {
+    private func advance(quitting: Bool = false) -> (UInt32, String)? {
         guard enabled || state.headset != nil else { return nil }
         let output = enabled ? number(system, kAudioHardwarePropertyDefaultOutputDevice) : nil
         let candidate = output.flatMap(headset)
@@ -55,44 +52,40 @@ final class AirPodsStereoHFP: @unchecked Sendable {
         let stable = currentProfile(id) == profile
         let wanted = device == candidate && (selected || recording == 1)
         guard stable || !wanted, audioDeviceMatchesUID(id, uid: device.uid) else { return nil }
-        var next = state
-        let (status, command) = next.step(
+        let previousDeadline = state.restoreDeadline
+        let status = state.advance(
             device: device, wanted: wanted, profile: stable ? profile : .unknown,
             audio: stable ? audio : nil, playing: playing != 0, recording: recording != 0,
-            now: ProcessInfo.processInfo.systemUptime, quitting: stopped
-        )
-        if let command, !perform(command, on: device) {
-            return (id, AirPodsStatus.unavailable.label)
+            now: ProcessInfo.processInfo.systemUptime, quitting: quitting
+        ) { command in
+            perform(command, on: device)
         }
-        if let deadline = next.restoreDeadline, state.restoreDeadline != deadline {
+        if state.headset == nil { stopListening(id) }
+        if let deadline = state.restoreDeadline, previousDeadline != deadline {
             let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
             queue.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, !stopped, state.headset == device, state.restoreDeadline == deadline else { return }
+                guard let self, state.headset == device, state.restoreDeadline == deadline else { return }
                 _ = advance()
             }
         }
-        state = next
         guard id == output else { return nil }
         return (id, status == .disabled ? AirPodsStatus.armed.label : status.label)
     }
 
-    private func perform(_ command: StereoHFP.Command, on device: StereoHFP.Headset) -> Bool {
+    private func perform(_ command: StereoHFP.Command, on device: StereoHFP.Headset) -> StereoHFP.Completion {
         let id = device.output
-        guard audioDeviceMatchesUID(id, uid: device.uid) else { return false }
+        guard audioDeviceMatchesUID(id, uid: device.uid) else { return .failure }
         switch command {
         case .arm:
             listen(to: id)
-            guard setBluetoothFormat(id, format: 1) else {
-                stopListening(id)
-                return false
-            }
+            guard setBluetoothFormat(id, format: 1) else { return .failure }
         case .silence:
-            guard case .handsFree = currentProfile(id) else { return false }
-            for address in volumeAddresses(id) where (readLevel(id, address) ?? 0) > 0.002 {
-                _ = setAudioProperty(id, address: address, value: Float(0))
-            }
+            guard case .handsFree = currentProfile(id) else { return .failure }
+            return Self.silence(volumeAddresses(id), read: { readLevel(id, $0) }, write: {
+                setAudioProperty(id, address: $0, value: Float(0)) == noErr
+            })
         case .restore(let audio):
-            return restore(device, audio: audio)
+            return restore(device, audio: audio) ? .success : .failure
         case .release(let audio):
             let released = setBluetoothFormat(id, format: 0)
             if let audio {
@@ -102,12 +95,25 @@ final class AirPodsStereoHFP: @unchecked Sendable {
                         Thread.sleep(forTimeInterval: 0.02)
                     }
                 }
-                guard restore(device, audio: audio) else { return false }
+                guard restore(device, audio: audio) else { return released ? .formatReleased : .failure }
             }
-            guard released else { return false }
-            stopListening(id)
+            guard released else { return .failure }
         }
-        return true
+        return .success
+    }
+
+    static func silence(
+        _ addresses: [AudioObjectPropertyAddress],
+        read: (AudioObjectPropertyAddress) -> Float?,
+        write: (AudioObjectPropertyAddress) -> Bool
+    ) -> StereoHFP.Completion {
+        let levels = addresses.compactMap(read)
+        guard !levels.isEmpty, levels.count == addresses.count, levels.allSatisfy({ (0...1).contains($0) }) else { return .failure }
+        var success = true
+        for (address, level) in zip(addresses, levels) where level > 0.002 {
+            if !write(address) { success = false }
+        }
+        return success ? .success : .failure
     }
 
     private func listen(to id: AudioObjectID) {
@@ -117,7 +123,7 @@ final class AirPodsStereoHFP: @unchecked Sendable {
         ))
         for var address in addresses {
             let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                guard let self, !self.stopped, self.state.headset?.output == id else { return }
+                guard let self, self.state.headset?.output == id else { return }
                 _ = self.advance()
             }
             if AudioObjectAddPropertyListenerBlock(id, &address, queue, block) == noErr {
@@ -211,12 +217,14 @@ final class AirPodsStereoHFP: @unchecked Sendable {
         guard !addresses.isEmpty else { return false }
         let levels = addresses.count == 2 ? [audio.left, audio.right] : [(audio.left + audio.right) / 2]
         var ok = true
-        for (address, level) in zip(addresses, levels) {
+        for (address, level) in zip(addresses, levels) where readLevel(id, address) != level {
             if setAudioProperty(id, address: address, value: level) != noErr { ok = false }
         }
         for (element, muted) in audio.mutes {
             let address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: outputScope, mElement: element)
-            if setAudioProperty(id, address: address, value: UInt32(muted ? 1 : 0)) != noErr { ok = false }
+            let value: UInt32 = muted ? 1 : 0
+            let current = getAudioProperty(id, selector: address.mSelector, scope: outputScope, element: element, defaultValue: UInt32(0))
+            if current != value, setAudioProperty(id, address: address, value: value) != noErr { ok = false }
         }
         return ok
     }

@@ -363,7 +363,7 @@ public final class CoreAudioBackend: AudioBackend, @unchecked Sendable {
         airpods.step(enabled: enabled)
     }
 
-    public func releaseAirPods() {
+    public func releaseAirPods() -> Bool {
         airpods.stop()
     }
 

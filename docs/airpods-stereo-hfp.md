@@ -25,6 +25,8 @@ Changing Bluetooth profile can briefly play audio at an unexpected level. While 
 
 Turn off the toggle. If Patchbay silenced the AirPods during a switch, it restores their volume and mute state immediately. It waits until playback and the microphone are idle before returning the AirPods to their normal mode. It also releases the AirPods when you choose another output or quit Patchbay.
 
+If macOS cannot restore the audio settings, Patchbay keeps the original levels and mute settings for each channel and tries again. A failed restore cancels quitting or restarting for an update. Try quitting again once the AirPods are ready.
+
 ## Limits
 
 - Patchbay manages only the AirPods that are the current macOS output.
