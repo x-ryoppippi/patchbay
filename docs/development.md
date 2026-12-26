@@ -54,6 +54,8 @@ A normal launch checks for a running instance using a Unix socket under the bund
 
 Run `./scripts/swift.nu test --filter PickerModelTests` for the picker state machine. Use `PickerModel.preview()` and its scene variants to exercise behaviour without querying or changing live devices.
 
+The Swift wrapper uses `.build/tests` for `test` and `build --build-tests`. This keeps test module maps separate from the release build when switching between the two. An explicit `--scratch-path` or `--package-path` takes precedence.
+
 ### Documentation images
 
 Run `just docs-images` to build the Swift executable and render the light and dark fixtures listed in `scripts/docs-images.toml`. The app writes its scenes to a temporary directory with `--render`. Nushell selects the requested files and compresses them with oxipng. Use `just docs-images .build/release/patchbay --only overview --out target/preview` to check an existing binary without changing the documentation.

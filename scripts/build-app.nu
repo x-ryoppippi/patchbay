@@ -1,8 +1,10 @@
 #!/usr/bin/env nix
 #! nix shell --inputs-from .. nixpkgs#nushell --command nu --no-config-file
 
+use ./swift.nu run-swift
+
 def main [out: path = "result"] {
-    ^./scripts/swift.nu build -c release
+    run-swift build -c release
     let inputs = ^nix build --no-link --print-out-paths .#bundle-inputs | str trim
     let contents = $out | path join Contents
     let executable = $contents | path join MacOS patchbay

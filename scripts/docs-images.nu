@@ -1,6 +1,8 @@
 #!/usr/bin/env nix
 #! nix shell --inputs-from .. nixpkgs#nushell nixpkgs#oxipng --command nu --no-config-file
 
+use ./swift.nu run-swift
+
 export const MANIFEST = path self docs-images.toml
 const ROOT = path self ..
 const THEMES = [light dark]
@@ -13,7 +15,7 @@ def main [binary?: path, --only: string, --out: path = "docs/images"]: nothing -
         error make {msg: $"nothing in ($MANIFEST | path basename) matches ($only)"}
     }
     let app = if $binary == null {
-        ^./scripts/swift.nu build
+        run-swift build
         ".build/debug/patchbay"
     } else {
         $binary | path expand
