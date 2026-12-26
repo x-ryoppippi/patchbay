@@ -3,9 +3,19 @@
 
 use bundle.nu [copy-bundle zip-bundle]
 
+def resolved-parts [value: path] {
+    mut parent = $value | path expand --no-symlink
+    mut tail = []
+    while not ($parent | path exists) {
+        $tail = $tail | prepend ($parent | path basename)
+        $parent = $parent | path dirname
+    }
+    $parent | path expand --strict | path split | append $tail | each { str lowercase }
+}
+
 export def check-output [built: path, out: path] {
-    let source = $built | path expand | str lowercase | path split
-    let destination = $out | path expand | str lowercase | path split
+    let source = resolved-parts $built
+    let destination = resolved-parts $out
     let common = [
         ($source | length)
         ($destination | length)
