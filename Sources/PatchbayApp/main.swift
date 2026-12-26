@@ -174,6 +174,9 @@ private enum AppHolder {
 @MainActor
 private func startMain() {
     let args = Array(CommandLine.arguments.dropFirst())
+    if args == ["--verify-helper"] {
+        exit(DisplayBackendMac.hasVerifiedHelper ? 0 : 1)
+    }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
 

@@ -35,7 +35,8 @@ def main [out: path = "result"] {
             error make {msg: $'($file) links to the Nix store'}
         }
     }
-    ^/usr/bin/codesign --force --sign - $helper_path
+    ^/usr/bin/codesign --force --identifier com.ryoppippi.patchbay.m1ddc --sign - $helper_path
     ^/usr/bin/codesign --force --sign - $out
     ^/usr/bin/codesign --verify --deep --strict $out
+    ^$executable --verify-helper
 }

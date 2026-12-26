@@ -45,6 +45,11 @@ let package = Package(
             name: "PatchbayCoreTests",
             dependencies: ["PatchbayCore"],
             path: "Tests/PatchbayCoreTests"
+        ),
+        .testTarget(
+            name: "PatchbayHardwareTests",
+            dependencies: ["PatchbayHardware", "PatchbayCore"],
+            path: "Tests/PatchbayHardwareTests"
         )
     ]
 )

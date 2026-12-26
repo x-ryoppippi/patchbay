@@ -436,27 +436,14 @@ public final class DisplayBackendMac: DisplayBackend, @unchecked Sendable {
         try? data.write(to: url, options: .atomic)
     }
 
-    private func findM1DDC() -> URL? {
-        if let env = ProcessInfo.processInfo.environment["PATCHBAY_M1DDC"],
-           FileManager.default.isExecutableFile(atPath: env) {
-            return URL(fileURLWithPath: env)
-        }
-        let exe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
-        let macOS = exe.deletingLastPathComponent()
-        if macOS.path.hasSuffix("Contents/MacOS") {
-            let helper = macOS.deletingLastPathComponent().appendingPathComponent("Helpers/m1ddc")
-            if FileManager.default.isExecutableFile(atPath: helper.path) { return helper }
-        }
-        for path in ["/opt/homebrew/bin/m1ddc", "/usr/local/bin/m1ddc"] {
-            if FileManager.default.isExecutableFile(atPath: path) { return URL(fileURLWithPath: path) }
-        }
-        return nil
+    public static var hasVerifiedHelper: Bool {
+        VerifiedHelper.bundled?.executable != nil
     }
 
     private func runM1DDC(_ args: [String]) -> String? {
         ddcLock.lock()
         defer { ddcLock.unlock() }
-        guard let exe = findM1DDC() else { return nil }
+        guard let exe = VerifiedHelper.bundled?.executable else { return nil }
         let proc = Process()
         proc.executableURL = exe
         proc.arguments = args

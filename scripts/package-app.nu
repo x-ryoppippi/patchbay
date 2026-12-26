@@ -70,7 +70,7 @@ def main [
     }
 
     let timestamp = if $identity == "-" { [] } else { [--timestamp] }
-    ^/usr/bin/codesign --force --options runtime ...$timestamp --sign $identity ($bundle | path join Contents/Helpers/m1ddc)
+    ^/usr/bin/codesign --force --options runtime --identifier com.ryoppippi.patchbay.m1ddc ...$timestamp --sign $identity ($bundle | path join Contents/Helpers/m1ddc)
     ^/usr/bin/codesign --force --options runtime ...$timestamp --entitlements packaging/Entitlements.plist --sign $identity $bundle
     ^/usr/bin/codesign --verify --deep --strict --verbose=2 $bundle
 
