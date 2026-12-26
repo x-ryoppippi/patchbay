@@ -78,7 +78,7 @@ final class PatchbaySlider: NSControl {
     var muted: Bool = false { didSet { needsDisplay = true } }
     var palette: Palette
     var onDrag: ((Float, Bool) -> Void)?
-    private var dragOriginal: Float = 0
+    private var dragging = false
 
     init(palette: Palette) {
         self.palette = palette
@@ -138,21 +138,22 @@ final class PatchbaySlider: NSControl {
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
-        dragOriginal = level ?? 0
+        dragging = true
         let val = valueFor(event: event)
         level = val
         onDrag?(val, false)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard isEnabled else { return }
+        guard isEnabled, dragging else { return }
         let val = valueFor(event: event)
         level = val
         onDrag?(val, false)
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard isEnabled else { return }
+        guard isEnabled, dragging else { return }
+        dragging = false
         let val = valueFor(event: event)
         level = val
         onDrag?(val, true)

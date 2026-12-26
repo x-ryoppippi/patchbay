@@ -191,6 +191,7 @@ final class NativePickerSuite {
         guard let slider = views(PatchbaySlider.self).last else { throw "Missing output slider" }
         try drag(from: point(slider, x: 0.7), to: point(slider))
         try require(model.outputControls.volume.value == 0.5, "drag changes output volume")
+        try changeOutputDuringDrag()
         try key(55, "", modifiers: .command, type: .flagsChanged)
         guard let deadline = model.shortcutDeadline else { throw "No shortcut deadline" }
         model.update(.tick(deadline))
@@ -211,6 +212,29 @@ final class NativePickerSuite {
         model.applyPriorities()
         render()
         try require(model.controlledDevice(.input)?.id == 5 && label("Lid closed") == nil, "opening the lid preserves the manual input")
+    }
+
+    private func changeOutputDuringDrag() throws {
+        let original = model
+        defer {
+            model = original
+            render()
+        }
+        guard let slider = views(PatchbaySlider.self).last else { throw "Missing output slider" }
+        let end = point(slider, x: 0.9)
+        try mouse(.leftMouseDown, at: point(slider, x: 0.6))
+        render()
+        try require(slider === views(PatchbaySlider.self).last, "refresh keeps a drag on the same output")
+        model.markActive(id: 2, direction: .output)
+        model.outputControls = Controls(volume: .known(0.25), muted: .known(false))
+        render()
+        try require(slider.superview == nil, "changing the output ends the original drag")
+        try mouse(.leftMouseDragged, at: end)
+        try mouse(.leftMouseUp, at: end)
+        try require(model.outputControls.volume.value == 0.25, "stale events leave the new output volume alone")
+        guard let replacement = views(PatchbaySlider.self).last else { throw "Missing replacement slider" }
+        try drag(from: point(replacement, x: 0.25), to: point(replacement))
+        try require(model.outputControls.volume.value == 0.5, "a fresh drag controls the new output")
     }
 
     private func bluetooth() throws {

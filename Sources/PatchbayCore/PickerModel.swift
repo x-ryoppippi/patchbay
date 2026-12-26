@@ -227,6 +227,10 @@ public struct PickerModel: Sendable {
         devices.first { $0.available && $0.direction == direction && $0.active }
     }
 
+    package func controlsVolume(of device: Device) -> Bool {
+        controls(device.direction).volume.isAvailable && controlledDevice(device.direction)?.sameEndpoint(as: device) == true
+    }
+
     public var inUseStereoHFPOutput: Device? {
         guard let output = controlledDevice(.output), output.supportsStereoHFP else { return nil }
         return output

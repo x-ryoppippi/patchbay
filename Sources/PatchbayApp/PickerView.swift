@@ -8,7 +8,8 @@ final class PickerContentView: NSView {
     private let document = FlippedView()
     private var rowViews: [DeviceRowView] = []
     private var menuProxies: [MenuActionProxy] = []
-    private var trackingDrag = false
+    private enum Drag { case volume(Device), other }
+    private var drag: Drag?
     private let headless: Bool
     var onMsg: ((PickerMsg) -> Void)?
 
@@ -99,13 +100,13 @@ final class PickerContentView: NSView {
         onMsg?(.cmdHeld(cmd))
     }
 
-    private func sendDrag(_ message: PickerMsg, finished: Bool) {
-        trackingDrag = !finished
+    private func sendDrag(_ message: PickerMsg, finished: Bool, tracking: Drag = .other) {
+        drag = finished ? nil : tracking
         onMsg?(message)
     }
 
     func render(_ model: PickerModel, after message: PickerMsg? = nil) {
-        if !trackingDrag && !model.showShortcuts && !rowViews.isEmpty {
+        if drag == nil && !model.showShortcuts && !rowViews.isEmpty {
             switch message {
             case .selectDevice, .selectDirection, .moveSelection, .clickRow(_, 1):
                 let key = model.selectedKey
@@ -117,13 +118,16 @@ final class PickerContentView: NSView {
         let palette = Palette(appearance: model.appearance, opacity: model.panelOpacity, headless: headless)
         card.apply(palette: palette)
         appearance = NSAppearance(named: palette.dark ? .darkAqua : .aqua)
-        if trackingDrag && window?.isVisible == true {
+        if case .volume(let device) = drag, !model.controlsVolume(of: device) {
+            drag = nil
+        }
+        if drag != nil && window?.isVisible == true {
             for row in rowViews {
                 row.showDropIndicator(after: model.dropTarget?.key == row.rowKey ? model.dropTarget?.after : nil)
             }
             return
         }
-        trackingDrag = false
+        drag = nil
 
         document.subviews.forEach { $0.removeFromSuperview() }
         rowViews.removeAll()
@@ -442,11 +446,13 @@ final class PickerContentView: NSView {
                 weight = .medium
             }
             let ro = makeLabel(readout, size: 11, weight: weight, color: palette.secondary, alignment: .right)
+            let target = model.controlledDevice(direction)
             slider.onDrag = { [weak self, weak ro, weak slider] value, finished in
+                guard let self, let slider, slider.superview === self.document, let target else { return }
                 let silent = isOut && value < 0.005
-                slider?.muted = silent
+                slider.muted = silent
                 ro?.stringValue = silent ? "Muted" : "\(Int((value * 100).rounded()))%"
-                self?.sendDrag(.setVolume(direction: direction, value: value), finished: finished)
+                self.sendDrag(.setVolume(direction: direction, value: value), finished: finished, tracking: .volume(target))
             }
             ro.frame = NSRect(x: width - readoutW, y: y + 7, width: readoutW, height: 14)
             document.addSubview(ro)
