@@ -284,6 +284,8 @@ struct PickerModelTests {
     @Test func reopeningClearsTransientPickerState() {
         var model = PickerModel.previewSettings()
         model.update(.cmdHeld(true))
+        model.update(.tick(0.35))
+        #expect(model.showShortcuts)
         model.update(.dragPriority(source: "device-Output-AirPods Pro", target: "device-Output-Studio Display", finished: false))
         #expect(model.dropTarget != nil)
         model.dismissPanel()
