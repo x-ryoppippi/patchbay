@@ -37,12 +37,41 @@ struct StereoHFPTests {
         let quit = state.step(device: pods, wanted: false, profile: call, audio: silent, playing: true, recording: true, now: 1.1, quitting: true)
         #expect(quit.1 == .release(initial))
         #expect(state.headset == nil)
+        state = clamped()
+        let changing = state.step(device: pods, wanted: false, profile: .unknown, audio: nil, playing: true, recording: false, now: 1.1, quitting: true)
+        #expect(changing.1 == .release(initial))
+        #expect(state.headset == nil)
         for profile in [StereoHFP.Profile.music, .unknown, .handsFree(stereo: false), call] {
             state = clamped()
             let result = state.step(device: pods, wanted: true, profile: profile, audio: silent, playing: false, recording: false, now: 2.3)
             #expect(result.1 == .restore(initial))
             let next = state.step(device: pods, wanted: true, profile: profile, audio: initial, playing: false, recording: false, now: 4)
             #expect(next.1 == nil)
+        }
+    }
+
+    @Test func interruptedBeforeTheFirstHandsFreeSample() {
+        for profile in [call, .unknown, .handsFree(stereo: false)] {
+            var state = StereoHFP()
+            _ = state.step(device: pods, wanted: true, profile: .music, audio: initial, playing: false, recording: false, now: 0)
+            let result = state.step(device: pods, wanted: false, profile: profile, audio: silent, playing: false, recording: false, now: 1)
+            #expect(result.1 == .release(initial))
+        }
+    }
+
+    @Test func restoreAtTheOriginalDeadlineDespiteVolumeNotifications() throws {
+        var state = clamped()
+        let deadline = try #require(state.restoreDeadline)
+        #expect(deadline == 2.2)
+        for time in [1.01, 1.2, 2.0, deadline.nextDown, deadline] {
+            let result = state.step(device: pods, wanted: true, profile: call, audio: silent, playing: true, recording: true, now: time)
+            if time < deadline {
+                #expect(result.1 == .silence)
+                #expect(state.restoreDeadline == deadline)
+            } else {
+                #expect(result.1 == .restore(initial))
+                #expect(state.restoreDeadline == nil)
+            }
         }
     }
 

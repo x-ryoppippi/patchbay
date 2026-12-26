@@ -39,7 +39,7 @@ package struct StereoHFP: Sendable {
 
     package private(set) var headset: Headset?
     private var saved: Audio?
-    private var silentSince: TimeInterval?
+    package private(set) var restoreDeadline: TimeInterval?
     private var settled = false
 
     package init() {}
@@ -53,22 +53,29 @@ package struct StereoHFP: Sendable {
             guard device == headset else { return (.unavailable, nil) }
             if !wanted || quitting {
                 if !quitting, let waiting {
-                    if silentSince != nil {
-                        silentSince = nil
+                    if restoreDeadline != nil {
+                        restoreDeadline = nil
                         settled = true
                         return (waiting, .restore(saved))
                     }
                     return (waiting, nil)
                 }
-                let restore = silentSince != nil ? saved : profile == .music ? nil : audio ?? saved
+                let restore: Audio?
+                if restoreDeadline != nil {
+                    restore = saved
+                } else if profile == .music {
+                    restore = nil
+                } else {
+                    restore = settled ? audio ?? saved : saved
+                }
                 self = Self()
                 return (.disabled, .release(restore))
             }
             switch profile {
             case .music:
                 settled = false
-                if silentSince != nil {
-                    silentSince = nil
+                if restoreDeadline != nil {
+                    restoreDeadline = nil
                     return (.armed, .restore(saved))
                 }
                 if let audio { self.saved = audio }
@@ -76,16 +83,16 @@ package struct StereoHFP: Sendable {
             case .handsFree(let stereo):
                 let status: AirPodsStatus = stereo ? .active : .unavailable
                 if settled { return (status, nil) }
-                if let silentSince, now - silentSince >= 1.2 {
-                    self.silentSince = nil
+                if let restoreDeadline, now >= restoreDeadline {
+                    self.restoreDeadline = nil
                     settled = true
                     return (status, .restore(saved))
                 }
-                if silentSince == nil { silentSince = now }
+                if restoreDeadline == nil { restoreDeadline = now + 1.2 }
                 return (.stabilizing, .silence)
             case .unknown:
-                if silentSince != nil {
-                    silentSince = nil
+                if restoreDeadline != nil {
+                    restoreDeadline = nil
                     settled = true
                     return (.unavailable, .restore(saved))
                 }

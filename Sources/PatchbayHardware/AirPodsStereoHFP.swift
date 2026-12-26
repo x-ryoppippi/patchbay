@@ -52,15 +52,24 @@ final class AirPodsStereoHFP: @unchecked Sendable {
         let selected = number(system, kAudioHardwarePropertyDefaultInputDevice) == device.input
         let profile = currentProfile(id)
         let audio = readAudio(id)
-        guard currentProfile(id) == profile, audioDeviceMatchesUID(id, uid: device.uid) else { return nil }
+        let stable = currentProfile(id) == profile
+        let wanted = device == candidate && (selected || recording == 1)
+        guard stable || !wanted, audioDeviceMatchesUID(id, uid: device.uid) else { return nil }
         var next = state
         let (status, command) = next.step(
-            device: device, wanted: device == candidate && (selected || recording == 1),
-            profile: profile, audio: audio, playing: playing != 0, recording: recording != 0,
+            device: device, wanted: wanted, profile: stable ? profile : .unknown,
+            audio: stable ? audio : nil, playing: playing != 0, recording: recording != 0,
             now: ProcessInfo.processInfo.systemUptime, quitting: stopped
         )
         if let command, !perform(command, on: device) {
             return (id, AirPodsStatus.unavailable.label)
+        }
+        if let deadline = next.restoreDeadline, state.restoreDeadline != deadline {
+            let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+            queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, !stopped, state.headset == device, state.restoreDeadline == deadline else { return }
+                _ = advance()
+            }
         }
         state = next
         guard id == output else { return nil }
