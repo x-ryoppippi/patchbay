@@ -132,6 +132,35 @@ struct AppUpdaterTests {
         }
     }
 
+    @Test func rollbackKeepsAnInstallationDisplacedByTheSwap() throws {
+        try fixture { f in
+            let binary = f.target.appendingPathComponent("Contents/MacOS/patchbay")
+            do {
+                let staged = try f.updater.stage(f.feed, archive: f.archive)
+                var rollingBack = false
+                #expect(throws: (any Error).self) {
+                    try staged.install(rename: { candidate, target, flags in
+                        if rollingBack {
+                            do { try Data("concurrent".utf8).write(to: binary, options: .atomic) }
+                            catch { return -1 }
+                        }
+                        return renamex_np(candidate, target, flags)
+                    }) { _, _ in
+                        rollingBack = true
+                        throw "Launch failed"
+                    }
+                }
+            }
+            #expect(try Data(contentsOf: binary) == Data("old".utf8))
+            let parent = f.target.deletingLastPathComponent()
+            let recovery = try #require(try files.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
+                .first { $0.lastPathComponent.hasPrefix(".Patchbay-update-") })
+            let displaced = recovery.appendingPathComponent("Patchbay.app/Contents/MacOS/patchbay")
+            #expect(try Data(contentsOf: displaced) == Data("concurrent".utf8))
+            try files.removeItem(at: recovery)
+        }
+    }
+
     @Test func rejectChangedTargetOrCandidateAtInstallTime() throws {
         try fixture { f in
             let staged = try f.updater.stage(f.feed, archive: f.archive)

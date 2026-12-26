@@ -192,7 +192,10 @@ package struct AppUpdater: Sendable {
             }
         }
 
-        func install(launch: (URL, LaunchCodeRequirement) throws -> Void) throws {
+        func install(
+            rename: (String, String, UInt32) -> Int32 = { renamex_np($0, $1, $2) },
+            launch: (URL, LaunchCodeRequirement) throws -> Void
+        ) throws {
             try state.withLock { state in
                 guard state == .pending else { throw "Update already used" }
                 state = .claimed
@@ -200,13 +203,16 @@ package struct AppUpdater: Sendable {
             let target = updater.bundle
             let (replacement, requirement) = try updater.validate(candidate, feed: feed)
             guard feed.build > updater.build, BundleIdentity(target) == updater.installed else { throw "Installed app changed" }
-            guard renamex_np(candidate.path, target.path, UInt32(RENAME_SWAP)) == 0 else { throw "Cannot replace Patchbay" }
+            guard rename(candidate.path, target.path, UInt32(RENAME_SWAP)) == 0 else { throw "Cannot replace Patchbay" }
             do {
                 guard replacement.moved(to: target), updater.installed.moved(to: candidate) else { throw "App changed during installation" }
                 try launch(target, requirement)
             } catch {
                 let flags = replacement.moved(to: target) ? RENAME_SWAP : RENAME_EXCL
-                guard updater.installed.moved(to: candidate), renamex_np(candidate.path, target.path, UInt32(flags)) == 0 else {
+                guard updater.installed.moved(to: candidate),
+                      rename(candidate.path, target.path, UInt32(flags)) == 0,
+                      updater.installed.moved(to: target),
+                      flags != RENAME_SWAP || replacement.moved(to: candidate) else {
                     state.withLock { $0 = .preserveBackup }
                     throw "Restart Patchbay manually"
                 }
