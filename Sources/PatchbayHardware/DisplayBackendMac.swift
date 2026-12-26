@@ -99,26 +99,23 @@ public final class DisplayBackendMac: DisplayBackend, @unchecked Sendable {
         return (prop as? Bool) ?? false
     }
 
-    public func displays() -> [Display] {
+    public func displayInventory() -> (displays: [Display], screens: [Screen]) {
+        let online = onlineDisplayIDs()
+        let ddc = online.contains { CGDisplayIsBuiltin($0) == 0 } ? listDDCDisplays() : []
         var result: [Display] = []
         var seen: Set<String> = []
         let closed = lidIsClosed()
-        for did in onlineDisplayIDs() where CGDisplayIsBuiltin(did) != 0 {
+        for did in online where CGDisplayIsBuiltin(did) != 0 {
             if let uuid = displayUUID(did) { seen.insert(uuid) }
             if !closed && CGDisplayIsActive(did) != 0 {
                 result.append(Display(uuid: "\(PatchbayConstants.builtinPrefix)\(did)", name: displayName(did)))
             }
         }
-        for d in listDDCDisplays() where seen.insert(d.uuid.uppercased()).inserted {
+        for d in ddc where seen.insert(d.uuid.uppercased()).inserted {
             result.append(d)
         }
-        return result
-    }
-
-    public func screens() -> [Screen] {
-        let ddc = listDDCDisplays()
         let main = CGMainDisplayID()
-        var list: [Screen] = onlineDisplayIDs().compactMap { did in
+        var list: [Screen] = online.compactMap { did in
             guard CGDisplayIsActive(did) != 0 else { return nil }
             if CGDisplayIsInMirrorSet(did) != 0 && CGDisplayMirrorsDisplay(did) != kCGNullDirectDisplay {
                 return nil
@@ -134,7 +131,7 @@ public final class DisplayBackendMac: DisplayBackend, @unchecked Sendable {
             if (a.id == main) != (b.id == main) { return a.id == main }
             return a.name < b.name
         }
-        return list
+        return (result, list)
     }
 
     public func screenModes(id: UInt32) -> ModeList {
@@ -264,13 +261,14 @@ public final class DisplayBackendMac: DisplayBackend, @unchecked Sendable {
     }
 
     public func ddcDisplayIDs() -> [(UInt32, Display)] {
-        let external = listDDCDisplays()
         let candidates: [(UInt32, String)] = onlineDisplayIDs().compactMap { did in
             guard CGDisplayIsBuiltin(did) == 0, CGDisplayIsActive(did) != 0 else { return nil }
             if let can = DisplayServicesBridge.shared.canChange, can(did) { return nil }
             guard let uuid = displayUUID(did) else { return nil }
             return (did, uuid)
         }
+        guard !candidates.isEmpty else { return [] }
+        let external = listDDCDisplays()
         return candidates.compactMap { did, uuid in
             let matches = external.filter { $0.uuid.caseInsensitiveCompare(uuid) == .orderedSame }
             guard matches.count == 1 else { return nil }

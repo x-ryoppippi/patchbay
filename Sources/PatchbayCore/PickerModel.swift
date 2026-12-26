@@ -108,7 +108,6 @@ public struct PickerModel: Sendable {
     public var maxHeight: CGFloat?
     public var lidClosed = false
     public var displays = DisplayPanel()
-    public var paired: [BluetoothDevice] = []
     public var bluetooth = BtConnections()
     public var settingsOpen = false
     public var visibilityOpen = false
@@ -314,8 +313,14 @@ public struct PickerModel: Sendable {
     }
 
     @discardableResult
-    public mutating func applyDevices(_ incoming: [Device]) -> Bool {
+    public mutating func applyAudio(
+        _ incoming: [Device], paired: [BluetoothDevice], lidClosed: Bool, input: Controls, output: Controls
+    ) -> Bool {
         let prevKey = selectedKey
+        let controlsChanged = inputControls != input || outputControls != output || self.lidClosed != lidClosed
+        self.lidClosed = lidClosed
+        inputControls = input
+        outputControls = output
         let btChanged = bluetooth.observe(incoming)
         if priorities.rememberBluetooth(incoming) {
             pendingActions.append(.savePriorities)
@@ -328,7 +333,7 @@ public struct PickerModel: Sendable {
         applyPriorities()
         reselect(prevKey)
         queueTray()
-        return changed || btChanged
+        return changed || btChanged || controlsChanged
     }
 
     public func priorityTarget(_ direction: Direction) -> Device? {

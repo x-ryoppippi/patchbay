@@ -34,7 +34,10 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private var activityTimer: Timer?
     private var displayTimer: Timer?
     private var previousRoutes: [ActiveRoute] = []
-    private var audioRefreshQueued = false
+    private var audioRefresh = RefreshGate()
+    private var displayRefresh = RefreshGate()
+    private var activityRefresh = RefreshGate()
+    private var mediaKeyRefresh = RefreshGate()
     private var updater: AppUpdater?
     private var updateTimer: Timer?
     private var updateTask: Task<Void, Never>?
@@ -157,7 +160,7 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
             model.keyAccess = mediaKeys.setWanted(true, prompt: false)
         }
         activityTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.pollActivity() }
+            Task { @MainActor in self?.pollActivity(periodic: true) }
         }
     }
 
@@ -318,6 +321,7 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
                     }
                 }
             case .selectDefault(let dev):
+                audioRefresh.invalidate()
                 audioQueue.async { [weak self, audio] in
                     let err: String?
                     do {
@@ -333,6 +337,7 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
                     }
                 }
             case .setVolume(let dev, let value):
+                audioRefresh.invalidate()
                 audioQueue.async { [weak self, audio, display] in
                     let native = audio.nativeControls(for: dev)
                     do {
@@ -349,6 +354,7 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
                     }
                 }
             case .setMuted(let dev, let muted):
+                audioRefresh.invalidate()
                 audioQueue.async { [weak self, audio, display] in
                     let native = audio.nativeControls(for: dev)
                     do {
@@ -395,7 +401,7 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
                         displayTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
                             Task { @MainActor in
                                 guard let self, self.model.shown, self.model.priorities.displaysOpen else { return }
-                                self.requestDisplayRefresh(session: self.model.displays.session)
+                                self.requestDisplayRefresh(session: self.model.displays.session, periodic: true)
                             }
                         }
                     case .stop:
@@ -508,8 +514,7 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
     }
 
     private func scheduleAudioRefresh() {
-        guard !audioRefreshQueued else { return }
-        audioRefreshQueued = true
+        guard !terminating, audioRefresh.begin() else { return }
         audioQueue.async { [weak self, audio, bluetooth, display] in
             let lid = display.lidIsClosed()
             let paired = bluetooth.pairedDevices()
@@ -535,14 +540,14 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.audioRefreshQueued = false
-                self.model.lidClosed = lid
-                self.model.paired = paired
-                self.model.inputControls = inCtrl
-                self.model.outputControls = outCtrl
+                if self.audioRefresh.finish() {
+                    self.scheduleAudioRefresh()
+                    return
+                }
+                guard !self.terminating else { return }
                 switch devResult {
                 case .success(let devs):
-                    let changed = self.model.applyDevices(devs)
+                    let changed = self.model.applyAudio(devs, paired: paired, lidClosed: lid, input: inCtrl, output: outCtrl)
                     self.processActions()
                     if changed && self.model.shown { self.renderPicker() }
                 case .failure(let err):
@@ -554,18 +559,22 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
         }
     }
 
-    private func requestDisplayRefresh(session: UInt64) {
+    private func requestDisplayRefresh(session: UInt64, periodic: Bool = false) {
+        guard !terminating, model.displays.active, displayRefresh.begin(periodic: periodic) else { return }
         displayQueue.async { [weak self, display] in
-            let disps = display.displays()
-            let levels: [(Display, Float)] = disps.compactMap { d in
+            let inventory = display.displayInventory()
+            let levels: [(Display, Float)] = inventory.displays.compactMap { d in
                 display.brightness(for: d).map { (d, $0) }
             }
-            let scrs = display.screens()
-            let screens: [(Screen, ModeList)] = scrs.map { s in
+            let screens: [(Screen, ModeList)] = inventory.screens.map { s in
                 (s, display.screenModes(id: s.id))
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                if self.displayRefresh.finish() {
+                    self.requestDisplayRefresh(session: self.model.displays.session)
+                    return
+                }
                 if self.model.displays.refreshed(session: session, levels: levels, screens: screens), self.model.shown {
                     self.renderPicker()
                 }
@@ -573,13 +582,19 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
         }
     }
 
-    private func pollActivity() {
+    private func pollActivity(periodic: Bool = false) {
+        guard !terminating, activityRefresh.begin(periodic: periodic) else { return }
         let flags = model.alertFlags
         activityQueue.async { [weak self, audio] in
             let routes = (try? audio.activeRoutes(input: flags.contains(.micAlert), output: flags.contains(.outputAlert))) ?? []
             let airpods = audio.stepAirPods(enabled: flags.contains(.stereoHFP))
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.model.alertFlags == flags else { return }
+                guard let self else { return }
+                if self.activityRefresh.finish() {
+                    self.pollActivity()
+                    return
+                }
+                guard !self.terminating, self.model.alertFlags == flags else { return }
                 let airpodsChanged = self.model.airpodsStatus?.0 != airpods?.0 || self.model.airpodsStatus?.1 != airpods?.1
                 if airpodsChanged {
                     self.model.airpodsStatus = airpods
@@ -621,9 +636,10 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
             mediaKeys.updateGate(nil)
             return
         }
+        guard !terminating, mediaKeyRefresh.begin() else { return }
         let output = model.controlledDevice(.output)
         let outCtrl = model.outputControls
-        displayQueue.async { [audio, display, mediaKeys] in
+        displayQueue.async { [weak self, audio, display] in
             var gate = MediaKeyGate()
             if let output, !audio.macosControlsVolume(output), outCtrl.volume.isAvailable {
                 gate.volume = output.id
@@ -632,16 +648,27 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
             let ddcIDs = display.ddcDisplayIDs()
             gate.displays = ddcIDs.map(\.0)
             gate.mainDisplay = CGMainDisplayID()
-            mediaKeys.updateGate(gate)
+            DispatchQueue.main.async { [weak self, gate] in
+                guard let self else { return }
+                if self.mediaKeyRefresh.finish() {
+                    self.refreshMediaKeyGate()
+                    return
+                }
+                guard !self.terminating, self.model.priorities.hardwareKeys else { return }
+                self.mediaKeys.updateGate(gate)
+            }
         }
     }
 
     private func handleMediaKeyAction(_ action: MediaKeyAction) {
+        guard model.priorities.hardwareKeys else { return }
         switch action {
-        case .volume(_, let up, let step):
+        case .volume(let device, let up, let step):
+            guard model.controlledDevice(.output)?.id == device else { return }
             let next = steppedVolume(model.outputControls.volume.value, steps: [(up, step)])
             dispatch(.setVolume(direction: .output, value: next))
-        case .toggleMute:
+        case .toggleMute(let device):
+            guard model.controlledDevice(.output)?.id == device else { return }
             dispatch(.toggleMute(.output))
         case .brightness(let displayID, let up, let step):
             displayQueue.async { [weak self, display] in
