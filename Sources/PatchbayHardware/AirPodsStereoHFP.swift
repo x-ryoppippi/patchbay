@@ -140,10 +140,11 @@ final class AirPodsStereoHFP: @unchecked Sendable {
 
     private func headset(_ id: AudioObjectID) -> StereoHFP.Headset? {
         let format = AudioObjectPropertyAddress(mSelector: kBluetoothFormat, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        guard id != 0, audioDeviceIsAlive(id), isBluetooth(id),
+        guard id != 0, audioDeviceIsAlive(id),
               number(id, kStereoHFPSupported) == 1, number(id, kStereoHFPAllowed) == 1,
               isAudioPropertySettable(id, address: format),
-              let uid = getAudioStringProperty(id, selector: kAudioDevicePropertyDeviceUID) else { return nil }
+              let uid = getAudioStringProperty(id, selector: kAudioDevicePropertyDeviceUID),
+              isBluetoothAudioDevice(transport: number(id, kAudioDevicePropertyTransportType), uid: uid) else { return nil }
         let related: [AudioObjectID] = getAudioArrayProperty(id, selector: kAudioDevicePropertyRelatedDevices) ?? []
         var inputs = related + [id]
         if let address = addressFromAudioUID(uid),
@@ -154,14 +155,13 @@ final class AirPodsStereoHFP: @unchecked Sendable {
             }
         }
         guard let input = inputs.first(where: {
-            audioDeviceIsAlive($0) && isBluetooth($0) && audioDeviceHasStreams($0, scope: kAudioObjectPropertyScopeInput)
+            audioDeviceIsAlive($0) && audioDeviceHasStreams($0, scope: kAudioObjectPropertyScopeInput)
+                && isBluetoothAudioDevice(
+                    transport: number($0, kAudioDevicePropertyTransportType),
+                    uid: getAudioStringProperty($0, selector: kAudioDevicePropertyDeviceUID)
+                )
         }) else { return nil }
         return .init(output: id, uid: uid, input: input)
-    }
-
-    private func isBluetooth(_ id: AudioObjectID) -> Bool {
-        let type = number(id, kAudioDevicePropertyTransportType)
-        return type == kAudioDeviceTransportTypeBluetooth || type == kAudioDeviceTransportTypeBluetoothLE
     }
 
     private func currentProfile(_ id: AudioObjectID) -> StereoHFP.Profile {
