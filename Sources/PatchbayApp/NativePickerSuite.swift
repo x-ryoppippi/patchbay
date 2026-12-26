@@ -29,7 +29,7 @@ final class NativePickerSuite {
             guard let self else { return }
             self.model.update(message)
             self.actions = self.model.takeActions()
-            self.render()
+            self.render(after: message)
         }
         render()
         panel.makeFirstResponder(picker)
@@ -44,8 +44,8 @@ final class NativePickerSuite {
         panel.makeKey()
     }
 
-    private func render() {
-        picker.render(model)
+    private func render(after message: PickerMsg? = nil) {
+        picker.render(model, after: message)
         panel.setContentSize(picker.frame.size)
         panel.layoutIfNeeded()
         picker.layoutSubtreeIfNeeded()
@@ -132,14 +132,36 @@ final class NativePickerSuite {
         try settings()
     }
 
+    func navigationMilliseconds(iterations: Int) throws -> Double {
+        let initial = model.selected
+        func move(_ index: Int) throws {
+            let down = index.isMultiple(of: 2)
+            try key(down ? 125 : 126, down ? "\u{f701}" : "\u{f700}")
+            guard model.selected == initial + (down ? 1 : 0) else { throw "Navigation did not move the selection" }
+        }
+        for index in 0..<4 { try move(index) }
+        let start = DispatchTime.now().uptimeNanoseconds
+        for index in 0..<iterations {
+            try autoreleasepool { try move(index) }
+        }
+        return Double(DispatchTime.now().uptimeNanoseconds - start) / Double(iterations) / 1_000_000
+    }
+
     private func audio() throws {
         try require(model.controlledDevice(.input)?.id == 4 && model.controlledDevice(.output)?.id == 1, "initial input and output")
         try require(label("⌘− ⌘=") == nil && label("⌘J ⌘K") == nil, "shortcuts initially hidden")
         try click(row("Stereo HFP"))
         try require(model.priorities.stereoHFP, "Stereo HFP switch")
         try capture("airpods-controls")
-        try click(device("MacBook Pro Speakers"))
+        let speakers = try device("MacBook Pro Speakers")
+        let pods = try device("AirPods Pro")
+        try click(speakers)
         try require(model.selectedKey == device("MacBook Pro Speakers").rowKey, "click focuses the speakers")
+        try require(speakers.selected && !pods.selected && speakers === device("MacBook Pro Speakers"), "click updates the existing rows")
+        try key(126, "\u{f700}")
+        try require(pods.selected && !speakers.selected && pods === device("AirPods Pro"), "Up moves the highlight")
+        try key(125, "\u{f701}")
+        try require(speakers.selected && !pods.selected, "Down moves the highlight back")
         try require(model.controlledDevice(.output)?.id == 1, "click leaves the active output alone")
         try capture("selected-speakers")
         try key(36, "\r")

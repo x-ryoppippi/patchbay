@@ -187,12 +187,24 @@ final class GlassCardView: NSView {
     }
 }
 
+private struct SymbolKey: Hashable {
+    let name: String
+    let size: CGFloat
+    let weight: CGFloat
+    let color: NSColor
+    @MainActor static var images: [Self: NSImage] = [:]
+}
+
 @MainActor
 func makeSymbolImage(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .medium, color: NSColor) -> NSImage? {
+    let key = SymbolKey(name: name, size: pointSize, weight: weight.rawValue, color: color)
+    if let image = SymbolKey.images[key] { return image }
     let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
         .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-    return NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+    let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
         .withSymbolConfiguration(config)
+    SymbolKey.images[key] = image
+    return image
 }
 
 @MainActor

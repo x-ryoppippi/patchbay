@@ -104,7 +104,16 @@ final class PickerContentView: NSView {
         onMsg?(message)
     }
 
-    func render(_ model: PickerModel) {
+    func render(_ model: PickerModel, after message: PickerMsg? = nil) {
+        if !trackingDrag && !model.showShortcuts && !rowViews.isEmpty {
+            switch message {
+            case .selectDevice, .selectDirection, .moveSelection, .clickRow(_, 1):
+                let key = model.selectedKey
+                for row in rowViews { row.selected = row.rowKey == key }
+                return
+            default: break
+            }
+        }
         let palette = Palette(appearance: model.appearance, opacity: model.panelOpacity, headless: headless)
         card.apply(palette: palette)
         appearance = NSAppearance(named: palette.dark ? .darkAqua : .aqua)

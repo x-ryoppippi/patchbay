@@ -301,7 +301,7 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
             shortcutTimer = nil
         }
         processActions()
-        if model.shown { renderPicker() }
+        if model.shown { renderPicker(after: msg) }
     }
 
     private func processActions() {
@@ -468,10 +468,11 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
         }
     }
 
-    private func renderPicker() {
-        pickerView.render(model)
+    private func renderPicker(after message: PickerMsg? = nil) {
+        pickerView.render(model, after: message)
         let h = min(pickerView.contentHeight, model.maxHeight ?? pickerView.contentHeight)
         var frame = panel.frame
+        guard frame.height != h || frame.width != PickerModel.panelWidth else { return }
         let oldTop = frame.maxY
         frame.size = NSSize(width: PickerModel.panelWidth, height: h)
         if oldTop > 0 { frame.origin.y = oldTop - h }
