@@ -2,40 +2,47 @@ import PatchbayCore
 import Synchronization
 
 package struct VolumeWrites {
-    private var queued: [Device.Endpoint: Write] = [:]
+    private var batch = Batch()
 
     package init() {}
 
-    package mutating func enqueue(device: Device, value: Float) -> Write? {
-        if queued[device.endpoint]?.replace(for: device, value: value) == true { return nil }
-        let write = Write(device: device, value: value)
-        queued[device.endpoint] = write
-        return write
+    package func enqueue(device: Device, value: Float) -> Write? {
+        let key = device.endpoint
+        return batch.pending.withLock { pending in
+            if let entry = pending[key] {
+                pending[key] = (entry.id, device, value)
+                return nil
+            }
+            let write = Write(batch: batch, key: key)
+            pending[key] = (ObjectIdentifier(write), device, value)
+            return write
+        }
     }
 
     package mutating func endSequence() {
-        queued.removeAll(keepingCapacity: true)
+        batch = Batch()
+    }
+
+    fileprivate final class Batch: Sendable {
+        let pending = Mutex<[Device.Endpoint: (id: ObjectIdentifier, device: Device, value: Float)]>([:])
     }
 
     package final class Write: Sendable {
-        private let pending: Mutex<(Device, Float)?>
+        private let batch: Batch
+        private let key: Device.Endpoint
 
-        fileprivate init(device: Device, value: Float) {
-            pending = Mutex((device, value))
+        fileprivate init(batch: Batch, key: Device.Endpoint) {
+            self.batch = batch
+            self.key = key
         }
 
-        fileprivate func replace(for device: Device, value: Float) -> Bool {
-            pending.withLock { current in
-                guard current != nil else { return false }
-                current = (device, value)
-                return true
-            }
-        }
+        deinit { _ = take() }
 
         package func take() -> (Device, Float)? {
-            pending.withLock { current in
-                defer { current = nil }
-                return current
+            batch.pending.withLock { pending in
+                guard let entry = pending[key], entry.id == ObjectIdentifier(self) else { return nil }
+                pending[key] = nil
+                return (entry.device, entry.value)
             }
         }
     }
