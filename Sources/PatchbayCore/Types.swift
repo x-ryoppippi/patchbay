@@ -61,6 +61,10 @@ public struct Device: Equatable, Hashable, Sendable {
         self.builtIn = builtIn
         self.supportsStereoHFP = supportsStereoHFP
     }
+
+    package func sameEndpoint(as other: Device) -> Bool {
+        id == other.id && uid == other.uid && direction == other.direction
+    }
 }
 
 public struct ActiveRoute: Equatable, Hashable, Sendable {
