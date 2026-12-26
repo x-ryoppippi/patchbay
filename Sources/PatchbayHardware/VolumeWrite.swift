@@ -2,19 +2,19 @@ import PatchbayCore
 import Synchronization
 
 package struct VolumeWrites {
-    private var queued: Write?
+    private var queued: [Device.Endpoint: Write] = [:]
 
     package init() {}
 
     package mutating func enqueue(device: Device, value: Float) -> Write? {
-        if queued?.replace(for: device, value: value) == true { return nil }
+        if queued[device.endpoint]?.replace(for: device, value: value) == true { return nil }
         let write = Write(device: device, value: value)
-        queued = write
+        queued[device.endpoint] = write
         return write
     }
 
     package mutating func endSequence() {
-        queued = nil
+        queued.removeAll(keepingCapacity: true)
     }
 
     package final class Write: Sendable {
@@ -26,7 +26,7 @@ package struct VolumeWrites {
 
         fileprivate func replace(for device: Device, value: Float) -> Bool {
             pending.withLock { current in
-                guard let (target, _) = current, target.sameEndpoint(as: device) else { return false }
+                guard current != nil else { return false }
                 current = (device, value)
                 return true
             }

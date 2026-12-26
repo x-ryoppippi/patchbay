@@ -43,6 +43,28 @@ struct VolumeWriteTests {
         }
     }
 
+    @Test func alternatingEndpointsKeepOnlyTheirLatestPendingLevels() throws {
+        let input = Device(id: output.id, uid: output.uid, direction: .input)
+        var writes = VolumeWrites()
+        var tasks: [VolumeWrites.Write] = []
+        for step in 0...1000 {
+            let device = step.isMultiple(of: 2) ? output : input
+            if let task = writes.enqueue(device: device, value: Float(step) / 1000) {
+                tasks.append(task)
+            }
+        }
+        try #require(tasks.count == 2)
+        let (speaker, outputLevel) = try #require(tasks[0].take())
+        #expect(speaker == output)
+        #expect(outputLevel == 1)
+        let following = writes.enqueue(device: output, value: 0.3)
+        let (microphone, inputLevel) = try #require(tasks[1].take())
+        #expect(microphone == input)
+        #expect(inputLevel == 0.999)
+        #expect(tasks[0].take() == nil)
+        #expect(following?.take()?.1 == 0.3)
+    }
+
     @Test func muteAndRouteChangesSeparatePendingWrites() throws {
         var writes = VolumeWrites()
         let beforeTask = writes.enqueue(device: output, value: 0.8)

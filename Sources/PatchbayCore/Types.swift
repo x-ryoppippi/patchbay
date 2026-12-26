@@ -62,8 +62,14 @@ public struct Device: Equatable, Hashable, Sendable {
         self.supportsStereoHFP = supportsStereoHFP
     }
 
-    package func sameEndpoint(as other: Device) -> Bool {
-        id == other.id && uid == other.uid && direction == other.direction
+    package struct Endpoint: Hashable, Sendable {
+        let id: UInt32
+        let uid: String
+        let direction: Direction
+    }
+
+    package var endpoint: Endpoint {
+        Endpoint(id: id, uid: uid, direction: direction)
     }
 }
 

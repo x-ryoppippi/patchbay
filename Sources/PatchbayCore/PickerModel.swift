@@ -228,7 +228,7 @@ public struct PickerModel: Sendable {
     }
 
     package func controlsVolume(of device: Device) -> Bool {
-        controls(device.direction).volume.isAvailable && controlledDevice(device.direction)?.sameEndpoint(as: device) == true
+        controls(device.direction).volume.isAvailable && controlledDevice(device.direction)?.endpoint == device.endpoint
     }
 
     public var inUseStereoHFPOutput: Device? {
