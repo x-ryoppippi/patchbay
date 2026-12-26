@@ -202,12 +202,7 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private func cancelTermination(_ message: String) {
         terminating = false
         restartToUpdate = false
-        switch model.updates?.status {
-        case .installing, .checking, .downloading:
-            stagedUpdate = nil
-            model.updates?.installationFailed(message)
-        default: break
-        }
+        model.updates?.terminationCancelled(message, stagedVersion: stagedUpdate?.version)
         scheduleUpdates()
         NSApp.reply(toApplicationShouldTerminate: false)
         if !model.shown { openPicker(click: nil) }

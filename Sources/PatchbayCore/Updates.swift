@@ -43,13 +43,13 @@ package struct UpdateFeed: Decodable, Equatable, Sendable {
 
 public enum UpdateStatus: Equatable, Sendable {
     case idle, checking, downloading, current, installing
-    case ready(String)
+    case ready(String), deferred(String)
     case download(URL)
     case failed(String)
 
     public var button: String? {
         switch self {
-        case .ready: "Restart to Update"
+        case .ready, .deferred: "Restart to Update"
         case .download: "Download"
         case .idle, .failed, .current: "Check for Updates"
         case .checking, .downloading, .installing: nil
@@ -63,7 +63,7 @@ public enum UpdateStatus: Equatable, Sendable {
         case .downloading: "Downloading…"
         case .current: "Up to date"
         case .installing: "Installing…"
-        case .ready(let version): "Ready to install \(version)"
+        case .ready(let version), .deferred(let version): "Ready to install \(version)"
         case .download: "Update available"
         case .failed(let message): message
         }
@@ -98,7 +98,7 @@ public struct UpdateState: Equatable, Sendable {
     mutating func disableAutomaticChecks() -> UpdateEffect? {
         guard automaticRequest else { return nil }
         switch status {
-        case .checking, .downloading, .ready:
+        case .checking, .downloading, .ready, .deferred:
             request &+= 1
             status = .idle
             return .discard
@@ -124,14 +124,26 @@ public struct UpdateState: Equatable, Sendable {
         }
     }
 
-    mutating func install() -> UpdateEffect? {
-        guard case .ready = status, !downloadOnly else { return nil }
+    mutating func install(explicit: Bool) -> UpdateEffect? {
+        guard !downloadOnly else { return nil }
+        switch status {
+        case .ready: break
+        case .deferred where explicit: break
+        default: return nil
+        }
         status = .installing
         return .install
     }
 
-    public mutating func installationFailed(_ message: String) {
-        status = .failed(message)
+    package mutating func terminationCancelled(_ message: String, stagedVersion: String?) {
+        if let stagedVersion {
+            status = .deferred(stagedVersion)
+        } else {
+            switch status {
+            case .installing, .checking, .downloading: status = .failed(message)
+            default: break
+            }
+        }
     }
 }
 
@@ -168,13 +180,13 @@ extension PickerModel {
 
     mutating func performUpdateAction() {
         switch updates?.status {
-        case .ready: installReadyUpdate()
+        case .ready, .deferred: installReadyUpdate(explicit: true)
         case .download(let url): pendingActions.append(.update(.open(url)))
         default: checkForUpdates(automatically: false)
         }
     }
 
-    mutating func installReadyUpdate() {
-        if let effect = updates?.install() { pendingActions.append(.update(effect)) }
+    mutating func installReadyUpdate(explicit: Bool = false) {
+        if let effect = updates?.install(explicit: explicit) { pendingActions.append(.update(effect)) }
     }
 }

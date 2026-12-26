@@ -66,6 +66,30 @@ struct UpdateTests {
         #expect(model.takeActions().filter { $0 == .update(.install) }.count == 1)
     }
 
+    @Test(arguments: [false, true])
+    func cancellingQuitBeforeInstallationKeepsTheDownload(explicitRestart: Bool) {
+        var model = PickerModel.previewSettings()
+        model.checkForUpdates(automatically: true)
+        model.updateProgress(.downloading, request: 1)
+        model.updateProgress(.ready("1.1.3"), request: 1)
+        if explicitRestart { model.update(.setting(.updateAction)) }
+        _ = model.takeActions()
+
+        model.updates?.terminationCancelled("Audio unavailable", stagedVersion: "1.1.3")
+        #expect(model.updates?.status.button == "Restart to Update")
+        model.dismissPanel()
+        #expect(!model.takeActions().contains(.update(.install)))
+        model.checkForUpdates(automatically: true)
+        model.update(.setting(.updateAction))
+        #expect(model.takeActions() == [.update(.install)])
+        #expect(model.updates?.request == 1)
+
+        model.updates?.terminationCancelled("Swap failed", stagedVersion: nil)
+        #expect(model.updates?.status == .failed("Swap failed"))
+        model.update(.setting(.updateAction))
+        #expect(model.takeActions() == [.update(.check(2))])
+    }
+
     @Test func cancelledRequestsCannotStageOrInstall() {
         var model = PickerModel.previewSettings()
         model.checkForUpdates(automatically: true)

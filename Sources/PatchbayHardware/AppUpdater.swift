@@ -168,6 +168,7 @@ package struct AppUpdater: Sendable {
         private let folder: URL
         private let updater: AppUpdater
         private let feed: UpdateFeed
+        package var version: String { feed.version }
         fileprivate var candidate: URL { folder.appendingPathComponent("Patchbay.app") }
 
         fileprivate init(folder: URL, updater: AppUpdater, feed: UpdateFeed) {
