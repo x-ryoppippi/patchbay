@@ -1,0 +1,105 @@
+import Foundation
+
+package struct StereoHFP: Sendable {
+    package struct Headset: Equatable, Sendable {
+        package let output: UInt32
+        package let uid: String
+        package let input: UInt32
+
+        package init(output: UInt32, uid: String, input: UInt32) {
+            self.output = output
+            self.uid = uid
+            self.input = input
+        }
+    }
+
+    package struct Audio: Equatable, Sendable {
+        package let left: Float
+        package let right: Float
+        package let muted: Bool?
+
+        package init?(left: Float, right: Float, muted: Bool?) {
+            guard (0...1).contains(left), (0...1).contains(right) else { return nil }
+            self.left = left
+            self.right = right
+            self.muted = left == 0 && right == 0 ? true : muted
+        }
+    }
+
+    package enum Profile: Equatable, Sendable {
+        case music, handsFree(stereo: Bool), unknown
+    }
+
+    package enum Command: Equatable, Sendable {
+        case arm
+        case silence
+        case restore(Audio)
+        case release(Audio?)
+    }
+
+    package private(set) var headset: Headset?
+    private var saved: Audio?
+    private var silentSince: TimeInterval?
+    private var settled = false
+
+    package init() {}
+
+    package mutating func step(
+        device: Headset, wanted: Bool, profile: Profile, audio: Audio?,
+        playing: Bool, recording: Bool, now: TimeInterval, quitting: Bool = false
+    ) -> (AirPodsStatus, Command?) {
+        let waiting: AirPodsStatus? = playing ? .waitingForPlaybackPause : recording ? .waitingForMicrophonePause : nil
+        if let headset, let saved {
+            guard device == headset else { return (.unavailable, nil) }
+            if !wanted || quitting {
+                if !quitting, let waiting {
+                    if silentSince != nil {
+                        silentSince = nil
+                        settled = true
+                        return (waiting, .restore(saved))
+                    }
+                    return (waiting, nil)
+                }
+                let restore = silentSince != nil ? saved : profile == .music ? nil : audio ?? saved
+                self = Self()
+                return (.disabled, .release(restore))
+            }
+            switch profile {
+            case .music:
+                settled = false
+                if silentSince != nil {
+                    silentSince = nil
+                    return (.armed, .restore(saved))
+                }
+                if let audio { self.saved = audio }
+                return (.armed, nil)
+            case .handsFree(let stereo):
+                let status: AirPodsStatus = stereo ? .active : .unavailable
+                if settled { return (status, nil) }
+                if let silentSince, now - silentSince >= 1.2 {
+                    self.silentSince = nil
+                    settled = true
+                    return (status, .restore(saved))
+                }
+                if silentSince == nil { silentSince = now }
+                return (.stabilizing, .silence)
+            case .unknown:
+                if silentSince != nil {
+                    silentSince = nil
+                    settled = true
+                    return (.unavailable, .restore(saved))
+                }
+                return (.unavailable, nil)
+            }
+        }
+        guard wanted, !quitting else { return (.armed, nil) }
+        guard profile == .music else {
+            return (profile == .handsFree(stereo: true) ? .active : .unavailable, nil)
+        }
+        if let waiting { return (waiting, nil) }
+        guard let audio else { return (.unavailable, nil) }
+        headset = device
+        saved = audio
+        return (.armed, .arm)
+    }
+}

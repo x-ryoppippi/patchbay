@@ -208,6 +208,7 @@ private func startMain() {
 
     let controller = AppController()
     AppHolder.controller = controller
+    app.delegate = controller
     if args.contains("--open") {
         controller.openPicker(click: nil)
     }

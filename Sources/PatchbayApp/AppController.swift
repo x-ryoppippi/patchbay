@@ -9,7 +9,7 @@ final class PickerPanel: NSPanel {
 }
 
 @MainActor
-final class AppController: NSObject, NSWindowDelegate {
+final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private let audio = CoreAudioBackend()
     private let bluetooth = IOBluetoothBackend()
     private let display: DisplayBackendMac
@@ -124,7 +124,10 @@ final class AppController: NSObject, NSWindowDelegate {
 
     private func startBackgroundWatchers() {
         audio.startWatching { [weak self] in
-            DispatchQueue.main.async { self?.scheduleAudioRefresh() }
+            DispatchQueue.main.async {
+                self?.scheduleAudioRefresh()
+                self?.pollActivity()
+            }
         }
         display.startWatching(
             onDisplayChange: { [weak self] beginning in
@@ -149,6 +152,15 @@ final class AppController: NSObject, NSWindowDelegate {
         activityTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollActivity() }
         }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        activityTimer?.invalidate()
+        activityQueue.async { [audio] in
+            audio.releaseAirPods()
+            DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+        return .terminateLater
     }
 
     func openPicker(click: ClickPoint?) {
@@ -324,7 +336,7 @@ final class AppController: NSObject, NSWindowDelegate {
             case .allowMediaKeys:
                 model.keyAccess = mediaKeys.allowInSystemSettings()
             case .syncAlerts:
-                break
+                pollActivity()
             case .dismissWindow:
                 shortcutTimer?.invalidate()
                 shortcutTimer = nil
@@ -452,12 +464,11 @@ final class AppController: NSObject, NSWindowDelegate {
 
     private func pollActivity() {
         let flags = model.alertFlags
-        guard !flags.isEmpty else { return }
         activityQueue.async { [weak self, audio] in
             let routes = (try? audio.activeRoutes(input: flags.contains(.micAlert), output: flags.contains(.outputAlert))) ?? []
             let airpods = audio.stepAirPods(enabled: flags.contains(.stereoHFP))
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.model.alertFlags == flags else { return }
                 let airpodsChanged = self.model.airpodsStatus?.0 != airpods?.0 || self.model.airpodsStatus?.1 != airpods?.1
                 if airpodsChanged {
                     self.model.airpodsStatus = airpods

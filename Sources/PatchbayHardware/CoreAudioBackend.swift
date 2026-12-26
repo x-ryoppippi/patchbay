@@ -360,6 +360,10 @@ public final class CoreAudioBackend: AudioBackend, @unchecked Sendable {
         airpods.step(enabled: enabled)
     }
 
+    public func releaseAirPods() {
+        airpods.stop()
+    }
+
     public func macosControlsVolume(_ device: Device) -> Bool {
         guard device.direction == .output, audioDeviceMatchesUID(device.id, uid: device.uid) else { return true }
         return !writableVolumeAddresses(device.id, scope: kAudioObjectPropertyScopeOutput).isEmpty

@@ -12,7 +12,7 @@ Recent AirPods and macOS versions also support a stereo form of HFP at 48 kHz. m
 
 1. Choose compatible AirPods as your output. The **Stereo HFP** toggle appears under their row only when the AirPods report support for it.
 2. Turn on the toggle.
-3. Let playback pause and leave the microphone idle. The status under the toggle reads **Waiting for AirPods microphone** once Patchbay has prepared the AirPods.
+3. Choose the AirPods as your input, pause playback and leave the microphone idle. Patchbay only prepares the headset when its microphone is selected or in use. The status under the toggle reads **Waiting for AirPods microphone** while it waits.
 4. Start the call. When the call app opens the microphone, the AirPods switch to Stereo HFP. The status disappears once the audio runs at 48 kHz stereo.
 
 The status explains what Patchbay is waiting for, for example **Waiting for playback pause**. If the AirPods do not reach 48 kHz, the status says the connected output does not offer Stereo HFP.
@@ -23,7 +23,7 @@ Changing Bluetooth profile can briefly play audio at an unexpected level. While 
 
 ## Turning it off
 
-Turn off the toggle. Patchbay waits until playback and the microphone are idle, switches the AirPods back to their normal mode and restores the volume. It also releases the AirPods when you choose another output or quit Patchbay.
+Turn off the toggle. If Patchbay silenced the AirPods during a switch, it restores their volume and mute state immediately. It waits until playback and the microphone are idle before returning the AirPods to their normal mode. It also releases the AirPods when you choose another output or quit Patchbay.
 
 ## Limits
 
