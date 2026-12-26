@@ -180,6 +180,18 @@ private func startMain() {
     if args == ["--verify-helper"] {
         exit(DisplayBackendMac.hasVerifiedHelper ? 0 : 1)
     }
+    if args.first == "--verify-release" {
+        do {
+            guard args.count == 2, let updater = AppUpdater.current(), DisplayBackendMac.hasVerifiedHelper else {
+                throw "Release signatures or update settings rejected"
+            }
+            try updater.verifyRelease(metadata: Data(contentsOf: URL(fileURLWithPath: args[1])))
+            exit(0)
+        } catch {
+            FileHandle.standardError.write(Data("Release verification failed: \(error)\n".utf8))
+            exit(1)
+        }
+    }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
 

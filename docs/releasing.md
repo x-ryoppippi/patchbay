@@ -22,6 +22,8 @@ The in-app updater runs only in a Developer ID build with the stable or nightly 
 
 The helper is signed as `com.ryoppippi.patchbay.m1ddc`. Run `result/Contents/MacOS/patchbay --verify-helper` to verify it without contacting a display.
 
+Before publishing, `just package-release` runs the signed executable with `--verify-release dist/update.json`. It checks that the app recognises its own signing team, helper, channel and build through the same validation used during an update. If a restart fails, Patchbay restores the original app. If a different installation has taken its place, Patchbay preserves the original under `.Patchbay-update-<UUID>/Patchbay.app` alongside the installed copy.
+
 ## Release App
 
 1. Install the release GitHub App for this repository with **Contents** and **Pull requests** read/write and **Issues** read permission. Also install it for [`x-ryoppippi/homebrew-tap`](https://github.com/x-ryoppippi/homebrew-tap) with **Contents** read/write permission. Store its client ID and private key as `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY`. The App token lets release pull requests run CI and the release update the tap.

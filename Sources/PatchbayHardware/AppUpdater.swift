@@ -2,12 +2,32 @@ import CryptoKit
 import Darwin
 import Foundation
 import PatchbayCore
+import Synchronization
+
+private struct BundleIdentity: Equatable, Sendable {
+    let directory: FileIdentity
+    let executable: FileIdentity
+    let metadata: FileIdentity
+
+    init?(_ url: URL) {
+        guard let directory = FileIdentity(url, directory: true),
+              let executable = FileIdentity(url.appendingPathComponent("Contents/MacOS/patchbay")),
+              let metadata = FileIdentity(url.appendingPathComponent("Contents/Info.plist")) else { return nil }
+        self.directory = directory
+        self.executable = executable
+        self.metadata = metadata
+    }
+
+    func moved(to url: URL) -> Bool {
+        guard let other = Self(url) else { return false }
+        return directory.device == other.directory.device && directory.inode == other.directory.inode
+            && executable == other.executable && metadata == other.metadata
+    }
+}
 
 package struct AppUpdater: Sendable {
     private let bundle: URL
-    private let installed: FileIdentity
-    private let executable: FileIdentity
-    private let metadata: FileIdentity
+    private let installed: BundleIdentity
     private let channel: UpdateChannel
     private let build: UInt64
     private let verify: @Sendable (URL) throws -> Void
@@ -30,13 +50,9 @@ package struct AppUpdater: Sendable {
     }
 
     init?(bundle: URL, channel: UpdateChannel, build: UInt64, verify: @escaping @Sendable (URL) throws -> Void) {
-        guard let installed = FileIdentity(bundle, directory: true),
-              let executable = FileIdentity(bundle.appendingPathComponent("Contents/MacOS/patchbay")),
-              let metadata = FileIdentity(bundle.appendingPathComponent("Contents/Info.plist")) else { return nil }
+        guard let installed = BundleIdentity(bundle) else { return nil }
         self.bundle = bundle
         self.installed = installed
-        self.executable = executable
-        self.metadata = metadata
         self.channel = channel
         self.build = build
         self.verify = verify
@@ -53,6 +69,12 @@ package struct AppUpdater: Sendable {
     func check(data: Data) throws -> UpdateFeed? {
         let feed = try UpdateFeed.parse(data, channel: channel)
         return feed.build > build ? feed : nil
+    }
+
+    package func verifyRelease(metadata: Data) throws {
+        let feed = try UpdateFeed.parse(metadata, channel: channel)
+        guard feed.build == build else { throw "Release build number mismatch" }
+        _ = try validate(bundle, feed: feed)
     }
 
     package func stage(_ feed: UpdateFeed) async throws -> StagedUpdate {
@@ -74,7 +96,7 @@ package struct AppUpdater: Sendable {
             try Self.run("/usr/bin/tar", ["-xf", zip.path, "-C", folder.path, "Patchbay.app"], failure: "Cannot unpack update")
             try FileManager.default.removeItem(at: zip)
             let update = StagedUpdate(folder: folder, updater: self, feed: feed)
-            try validate(update.candidate, feed: feed)
+            _ = try validate(update.candidate, feed: feed)
             return update
         } catch {
             try? FileManager.default.removeItem(at: folder)
@@ -82,16 +104,16 @@ package struct AppUpdater: Sendable {
         }
     }
 
-    private func validate(_ url: URL, feed: UpdateFeed) throws {
+    private func validate(_ url: URL, feed: UpdateFeed) throws -> BundleIdentity {
         let infoURL = url.appendingPathComponent("Contents/Info.plist")
-        guard FileIdentity(url, directory: true) != nil,
-              FileIdentity(infoURL) != nil,
-              FileIdentity(url.appendingPathComponent("Contents/MacOS/patchbay")) != nil else { throw "Invalid update bundle" }
+        guard let identity = BundleIdentity(url) else { throw "Invalid update bundle" }
         try verify(url)
         let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: infoURL), format: nil)
-        guard let metadata = info as? [String: Any], feed.matches(metadata, channel: channel, installedBuild: build) else {
+        guard let metadata = info as? [String: Any], feed.matches(metadata, channel: channel) else {
             throw "Update channel or version mismatch"
         }
+        guard BundleIdentity(url) == identity else { throw "Update changed during verification" }
+        return identity
     }
 
     private static func download(_ url: URL, limit: Int, timeout: TimeInterval) async throws -> Data {
@@ -136,6 +158,8 @@ package struct AppUpdater: Sendable {
     }
 
     package final class StagedUpdate: Sendable {
+        private enum State { case pending, claimed, preserveBackup }
+        private let state = Mutex(State.pending)
         private let folder: URL
         private let updater: AppUpdater
         private let feed: UpdateFeed
@@ -148,6 +172,7 @@ package struct AppUpdater: Sendable {
         }
 
         deinit {
+            guard state.withLock({ $0 != .preserveBackup }) else { return }
             try? FileManager.default.removeItem(at: folder)
         }
 
@@ -162,18 +187,23 @@ package struct AppUpdater: Sendable {
         }
 
         func install(launch: (URL) throws -> Void) throws {
-            let target = updater.bundle
-            try updater.validate(candidate, feed: feed)
-            guard FileIdentity(target, directory: true) == updater.installed,
-                  FileIdentity(target.appendingPathComponent("Contents/MacOS/patchbay")) == updater.executable,
-                  FileIdentity(target.appendingPathComponent("Contents/Info.plist")) == updater.metadata else {
-                throw "Installed app changed"
+            try state.withLock { state in
+                guard state == .pending else { throw "Update already used" }
+                state = .claimed
             }
+            let target = updater.bundle
+            let replacement = try updater.validate(candidate, feed: feed)
+            guard feed.build > updater.build, BundleIdentity(target) == updater.installed else { throw "Installed app changed" }
             guard renamex_np(candidate.path, target.path, UInt32(RENAME_SWAP)) == 0 else { throw "Cannot replace Patchbay" }
             do {
+                guard replacement.moved(to: target), updater.installed.moved(to: candidate) else { throw "App changed during installation" }
                 try launch(target)
             } catch {
-                guard renamex_np(candidate.path, target.path, UInt32(RENAME_SWAP)) == 0 else { throw "Restart Patchbay manually" }
+                let flags = replacement.moved(to: target) ? RENAME_SWAP : RENAME_EXCL
+                guard updater.installed.moved(to: candidate), renamex_np(candidate.path, target.path, UInt32(flags)) == 0 else {
+                    state.withLock { $0 = .preserveBackup }
+                    throw "Restart Patchbay manually"
+                }
                 throw error
             }
         }

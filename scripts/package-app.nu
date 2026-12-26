@@ -102,6 +102,10 @@ def main [
         sha256: (open --raw $zip | hash sha256)
     }
     $feed | to json | save ($out | path join update.json)
+    if $notarize and $app == null {
+        let executable = $bundle | path join Contents MacOS patchbay
+        ^$executable --verify-release ($out | path join update.json)
+    }
     $feed
 }
 

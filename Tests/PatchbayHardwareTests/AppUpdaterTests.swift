@@ -67,6 +67,7 @@ struct AppUpdaterTests {
             let feed = try #require(try f.updater.check(data: f.metadata))
             let staged = try f.updater.stage(feed, archive: f.archive)
             try staged.install(relaunch: false)
+            #expect(throws: (any Error).self) { try staged.install(relaunch: false) }
             #expect(try Data(contentsOf: f.target.appendingPathComponent("Contents/MacOS/patchbay")) == Data("new".utf8))
             #expect(!files.fileExists(atPath: f.target.appendingPathComponent("marker").path))
         }
@@ -76,6 +77,49 @@ struct AppUpdaterTests {
                 try staged.install { _ in throw "Launch failed" }
             }
             #expect(try Data(contentsOf: f.target.appendingPathComponent("marker")) == Data("old".utf8))
+        }
+        try fixture { f in
+            let staged = try f.updater.stage(f.feed, archive: f.archive)
+            #expect(throws: (any Error).self) {
+                try staged.install { url in
+                    try files.removeItem(at: url)
+                    throw "Launch target disappeared"
+                }
+            }
+            #expect(try Data(contentsOf: f.target.appendingPathComponent("marker")) == Data("old".utf8))
+        }
+    }
+
+    @Test func verifyPackagedReleaseAgainstItsOwnFeed() throws {
+        try fixture { f in
+            #expect(throws: (any Error).self) { try f.updater.verifyRelease(metadata: f.metadata) }
+            try f.updater.stage(f.feed, archive: f.archive).install(relaunch: false)
+            let installed = try #require(AppUpdater(bundle: f.target, channel: .stable, build: 42) { _ in })
+            try installed.verifyRelease(metadata: f.metadata)
+            let wrongVersion = String(decoding: f.metadata, as: UTF8.self).replacingOccurrences(of: "1.1.3", with: "1.1.4")
+            #expect(throws: (any Error).self) { try installed.verifyRelease(metadata: Data(wrongVersion.utf8)) }
+            #expect(try installed.check(data: f.metadata) == nil)
+        }
+    }
+
+    @Test func rollbackPreservesOtherInstallsAndTheOriginalBundle() throws {
+        try fixture { f in
+            let binary = f.target.appendingPathComponent("Contents/MacOS/patchbay")
+            do {
+                let staged = try f.updater.stage(f.feed, archive: f.archive)
+                #expect(throws: (any Error).self) {
+                    try staged.install { _ in
+                        try Data("newer".utf8).write(to: binary, options: .atomic)
+                        throw "App replaced during launch"
+                    }
+                }
+            }
+            #expect(try Data(contentsOf: binary) == Data("newer".utf8))
+            let parent = f.target.deletingLastPathComponent()
+            let recovery = try #require(try files.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
+                .first { $0.lastPathComponent.hasPrefix(".Patchbay-update-") })
+            #expect(try Data(contentsOf: recovery.appendingPathComponent("Patchbay.app/marker")) == Data("old".utf8))
+            try files.removeItem(at: recovery)
         }
     }
 

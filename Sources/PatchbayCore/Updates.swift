@@ -32,8 +32,8 @@ package struct UpdateFeed: Decodable, Equatable, Sendable {
         return feed
     }
 
-    package func matches(_ info: [String: Any], channel: UpdateChannel, installedBuild: UInt64) -> Bool {
-        build > installedBuild && info["CFBundleIdentifier"] as? String == PatchbayConstants.bundleID
+    package func matches(_ info: [String: Any], channel: UpdateChannel) -> Bool {
+        info["CFBundleIdentifier"] as? String == PatchbayConstants.bundleID
             && info["CFBundleExecutable"] as? String == "patchbay"
             && info["CFBundleVersion"] as? String == String(build)
             && info["CFBundleShortVersionString"] as? String == version
