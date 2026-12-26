@@ -1,7 +1,20 @@
-#!/usr/bin/env nu
+#!/usr/bin/env nix
+#! nix shell --inputs-from .. nixpkgs#nushell --command nu --no-config-file
 
 def main [out: path = "result"] {
-    ^nu --no-config-file scripts/swift.nu build -c release
+    let xcode = "/Applications/Xcode.app/Contents/Developer"
+    let sdk = $"($xcode)/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+    if ($sdk | path exists) {
+        with-env {
+            DEVELOPER_DIR: $xcode
+            SDKROOT: $sdk
+        } {
+            ^/usr/bin/swift build -c release
+        }
+    } else {
+        ^/usr/bin/swift build -c release
+    }
+
     let binary = ".build/release/patchbay"
     let stripped = $env.TMPDIR? | default "/tmp" | path join "patchbay-release-bin"
     cp $binary $stripped

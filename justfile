@@ -9,7 +9,7 @@ default:
     @just --list
 
 build:
-    nu --no-config-file scripts/build-app.nu result
+    ./scripts/build-app.nu result
 
 # Every flake check except the Swift build, so a new quick check runs here
 ci-check:
@@ -26,8 +26,8 @@ ci-check:
 
 # Swift tests and the app bundle
 ci-build:
-    nu --no-config-file scripts/swift.nu test
-    nu --no-config-file scripts/build-app.nu result
+    ./scripts/swift.nu test
+    ./scripts/build-app.nu result
 
 # The release bundle as a tarball, which keeps the executable bits upload-artifact drops
 bundle-archive out="target/Patchbay.app.tar.gz": build
@@ -40,7 +40,7 @@ size-report *args:
     ./scripts/size.nu report "$@"
 
 warm-tests:
-    nu --no-config-file scripts/swift.nu build --build-tests
+    ./scripts/swift.nu build --build-tests
 
 # Drive a built Patchbay.app with agent-desktop (scripts/e2e.nu run)
 e2e app="result" *args:
