@@ -27,6 +27,7 @@
               nativeBuildInputs = with pkgs; [
                 nushell
                 oxipng
+                pngquant
                 python3Packages.icnsutil
                 resvg
               ];

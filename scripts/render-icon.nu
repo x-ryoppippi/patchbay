@@ -16,6 +16,7 @@ def main [svg: path, fonts: path, output: path] {
         }
         let pngs = glob ($scratch | path join '*.png') | sort
         let argbs = glob ($scratch | path join '*.argb') | sort
+        ^pngquant --speed 1 --quality 95-100 --force --ext .png -- ...$pngs
         ^oxipng -o 4 --nx ...$pngs
         ^icnsutil compose --toc $output ...$argbs ...$pngs
         ^icnsutil test $output
