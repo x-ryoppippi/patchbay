@@ -82,12 +82,16 @@ final class NativePickerSuite {
         view.convert(NSPoint(x: view.bounds.width * x, y: view.bounds.midY), to: nil)
     }
 
-    private func mouse(_ type: NSEvent.EventType, at point: NSPoint, clicks: Int = 1) throws {
+    private func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint, clicks: Int = 1) throws -> NSEvent {
         guard let event = NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: clicks, pressure: 1
         ) else { throw "Could not create a mouse event" }
-        panel.sendEvent(event)
+        return event
+    }
+
+    private func mouse(_ type: NSEvent.EventType, at point: NSPoint, clicks: Int = 1) throws {
+        panel.sendEvent(try mouseEvent(type, at: point, clicks: clicks))
     }
 
     private func click(_ view: NSView, clicks: Int = 1) throws {
@@ -229,6 +233,10 @@ final class NativePickerSuite {
         model.outputControls = Controls(volume: .known(0.25), muted: .known(false))
         render()
         try require(slider.superview == nil, "changing the output ends the original drag")
+        slider.mouseDragged(with: try mouseEvent(.leftMouseDragged, at: end))
+        try require(model.outputControls.volume.value == 0.25, "the detached slider ignores drag callbacks")
+        slider.mouseUp(with: try mouseEvent(.leftMouseUp, at: end))
+        try require(model.outputControls.volume.value == 0.25, "the detached slider ignores mouse-up callbacks")
         try mouse(.leftMouseDragged, at: end)
         try mouse(.leftMouseUp, at: end)
         try require(model.outputControls.volume.value == 0.25, "stale events leave the new output volume alone")
