@@ -26,6 +26,8 @@
 	</array>
 	<key>LSUIElement</key>
 	<true/>
+	<key>PatchbayFixtureVersion</key>
+	<string>1</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>

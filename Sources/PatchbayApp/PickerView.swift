@@ -8,6 +8,7 @@ final class PickerContentView: NSView {
     private let document = FlippedView()
     private var rowViews: [DeviceRowView] = []
     private var menuProxies: [MenuActionProxy] = []
+    private var trackingDrag = false
     private let headless: Bool
     var onMsg: ((PickerMsg) -> Void)?
 
@@ -98,10 +99,22 @@ final class PickerContentView: NSView {
         onMsg?(.cmdHeld(cmd))
     }
 
+    private func sendDrag(_ message: PickerMsg, finished: Bool) {
+        trackingDrag = !finished
+        onMsg?(message)
+    }
+
     func render(_ model: PickerModel) {
         let palette = Palette(appearance: model.appearance, opacity: model.panelOpacity, headless: headless)
         card.apply(palette: palette)
         appearance = NSAppearance(named: palette.dark ? .darkAqua : .aqua)
+        if trackingDrag && window?.isVisible == true {
+            for row in rowViews {
+                row.showDropIndicator(after: model.dropTarget?.key == row.rowKey ? model.dropTarget?.after : nil)
+            }
+            return
+        }
+        trackingDrag = false
 
         document.subviews.forEach { $0.removeFromSuperview() }
         rowViews.removeAll()
@@ -281,7 +294,7 @@ final class PickerContentView: NSView {
                 guard let self else { return }
                 let docPt = self.document.convert(winPt, from: nil)
                 let hit = self.rowViews.first { $0.frame.contains(docPt) }?.rowKey
-                self.onMsg?(.dragPriority(source: key, target: hit, finished: finished))
+                self.sendDrag(.dragPriority(source: key, target: hit, finished: finished), finished: finished)
             }
             document.addSubview(row)
             rowViews.append(row)
@@ -405,9 +418,6 @@ final class PickerContentView: NSView {
             slider.level = ctrls.volume.value
             slider.muted = muted
             slider.frame = NSRect(x: sliderX, y: y, width: sliderW, height: 28)
-            slider.onDrag = { [weak self] val, _ in
-                self?.onMsg?(.setVolume(direction: direction, value: val))
-            }
             document.addSubview(slider)
 
             let readout: String
@@ -423,6 +433,12 @@ final class PickerContentView: NSView {
                 weight = .medium
             }
             let ro = makeLabel(readout, size: 11, weight: weight, color: palette.secondary, alignment: .right)
+            slider.onDrag = { [weak self, weak ro, weak slider] value, finished in
+                let silent = isOut && value < 0.005
+                slider?.muted = silent
+                ro?.stringValue = silent ? "Muted" : "\(Int((value * 100).rounded()))%"
+                self?.sendDrag(.setVolume(direction: direction, value: value), finished: finished)
+            }
             ro.frame = NSRect(x: width - readoutW, y: y + 7, width: readoutW, height: 14)
             document.addSubview(ro)
         } else {
@@ -486,17 +502,17 @@ final class PickerContentView: NSView {
         slider.frame = NSRect(x: sliderX, y: y, width: sliderW, height: 28)
         let uuid = entry.display.uuid
         let startLevel = entry.level
-        slider.onDrag = { [weak self] val, finished in
-            if finished {
-                self?.onMsg?(.display(.finish(uuid: uuid, level: val, original: startLevel, cancelled: false)))
-            } else {
-                self?.onMsg?(.display(.preview(uuid: uuid, level: val)))
-            }
-        }
         document.addSubview(slider)
 
         let text = model.showShortcuts ? "⌘[ ⌘]" : "\(Int((entry.level * 100).rounded()))%"
         let ro = makeLabel(text, size: 11, weight: .medium, color: palette.secondary, alignment: .right)
+        slider.onDrag = { [weak self, weak ro] value, finished in
+            ro?.stringValue = "\(Int((value * 100).rounded()))%"
+            let message: DisplayMsg = finished
+                ? .finish(uuid: uuid, level: value, original: startLevel, cancelled: false)
+                : .preview(uuid: uuid, level: value)
+            self?.sendDrag(.display(message), finished: finished)
+        }
         ro.frame = NSRect(x: width - readoutW, y: y + 7, width: readoutW, height: 14)
         document.addSubview(ro)
         return y + 28
@@ -769,14 +785,15 @@ final class PickerContentView: NSView {
         slider.level = frac
         slider.isEnabled = !palette.reducedTransparency
         slider.frame = NSRect(x: sliderX, y: y, width: sliderW, height: 28)
-        slider.onDrag = { [weak self] r, finished in
-            let nextPct = lo + Int32((r * span).rounded())
-            let op = PanelOpacity.fromPercent(nextPct, dark: dark)
-            self?.onMsg?(finished ? .setting(.panelOpacity(op)) : .previewOpacity(op))
-        }
         document.addSubview(slider)
 
         let ro = makeLabel("\(pct)%", size: 11, weight: .medium, color: palette.secondary, alignment: .right)
+        slider.onDrag = { [weak self, weak ro] r, finished in
+            let nextPct = lo + Int32((r * span).rounded())
+            ro?.stringValue = "\(nextPct)%"
+            let op = PanelOpacity.fromPercent(nextPct, dark: dark)
+            self?.sendDrag(finished ? .setting(.panelOpacity(op)) : .previewOpacity(op), finished: finished)
+        }
         ro.frame = NSRect(x: width - readoutW, y: y + 7, width: readoutW, height: 14)
         document.addSubview(ro)
         return y + 28

@@ -3,7 +3,7 @@ import PatchbayCore
 import PatchbayHardware
 
 @MainActor
-private func renderViewToPNG(_ view: NSView, url: URL) -> Bool {
+func renderViewToPNG(_ view: NSView, url: URL) -> Bool {
     view.layoutSubtreeIfNeeded()
     let size = view.bounds.size
     let scale = 2
@@ -182,6 +182,21 @@ private func startMain() {
     }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
+
+    if args.contains("--e2e-window") {
+        guard args.first == "--e2e-window", args.count == 2 || (args.count == 3 && args[2] == "--visible") else {
+            exit(64)
+        }
+        app.finishLaunching()
+        do {
+            let suite = NativePickerSuite(output: URL(fileURLWithPath: args[1]), visible: args.count == 3)
+            try suite.run()
+            exit(0)
+        } catch {
+            FileHandle.standardError.write(Data("Native picker failed: \(error)\n".utf8))
+            exit(1)
+        }
+    }
 
     if args.count >= 2 && args[0] == "--render" {
         exit(renderScreenshots(directory: args[1]))

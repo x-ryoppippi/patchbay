@@ -272,7 +272,8 @@ final class DeviceRowView: NSView {
     private var dragging = false
     private var mouseDownPoint: NSPoint = .zero
     private var tracking: NSTrackingArea?
-    private let dropIndicator = NSView()
+    private var dropIndicator: NSView?
+    private let dropColour: NSColor
 
     override var isFlipped: Bool { true }
 
@@ -288,6 +289,7 @@ final class DeviceRowView: NSView {
         palette: Palette
     ) {
         self.rowKey = deviceKey(device)
+        self.dropColour = palette.label.withAlphaComponent(0.7)
         self.direction = device.direction
         self.normalColor = selected ? palette.selected : .clear
         self.hoverColor = selected ? palette.selected : palette.hover
@@ -422,13 +424,24 @@ final class DeviceRowView: NSView {
         nameField.frame = NSRect(x: 58, y: (h - 15) * 0.5, width: max(nameRight - 58, 40), height: 15)
         addSubview(nameField)
 
-        if let dropAfter {
-            dropIndicator.wantsLayer = true
-            dropIndicator.layer?.backgroundColor = palette.label.withAlphaComponent(0.7).cgColor
-            dropIndicator.layer?.cornerRadius = 1
-            dropIndicator.frame = NSRect(x: 58, y: dropAfter ? h - 2 : 0, width: totalW - 66, height: 2)
-            addSubview(dropIndicator)
+        showDropIndicator(after: dropAfter)
+    }
+
+    func showDropIndicator(after: Bool?) {
+        guard let after else {
+            dropIndicator?.removeFromSuperview()
+            dropIndicator = nil
+            return
         }
+        if dropIndicator == nil {
+            let line = NSView()
+            line.wantsLayer = true
+            line.layer?.backgroundColor = dropColour.cgColor
+            line.layer?.cornerRadius = 1
+            addSubview(line)
+            dropIndicator = line
+        }
+        dropIndicator?.frame = NSRect(x: 58, y: after ? bounds.height - 2 : 0, width: bounds.width - 66, height: 2)
     }
 
     @available(*, unavailable)
@@ -461,9 +474,6 @@ final class DeviceRowView: NSView {
         mouseDownPoint = event.locationInWindow
         dragging = false
         layer?.backgroundColor = pressColor.cgColor
-        if event.clickCount >= 2 {
-            onClick?(event.clickCount)
-        }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -481,8 +491,8 @@ final class DeviceRowView: NSView {
             onDragEvent?(event.locationInWindow, true, false)
             return
         }
-        if event.clickCount == 1 && bounds.contains(convert(event.locationInWindow, from: nil)) {
-            onClick?(1)
+        if bounds.contains(convert(event.locationInWindow, from: nil)) {
+            onClick?(event.clickCount)
         }
     }
 
