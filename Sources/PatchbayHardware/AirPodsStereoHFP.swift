@@ -196,10 +196,12 @@ final class AirPodsStereoHFP: @unchecked Sendable {
         let addresses = volumeAddresses(id)
         let levels = addresses.compactMap { readLevel(id, $0) }
         guard levels.count == addresses.count, let left = levels.first, let right = levels.last else { return nil }
-        let mute = muteAddresses(id)
-        let values = mute.compactMap { getAudioProperty(id, selector: $0.mSelector, scope: outputScope, element: $0.mElement, defaultValue: UInt32(0)) }
-        guard values.count == mute.count else { return nil }
-        return .init(left: left, right: right, muted: values.isEmpty ? nil : values.allSatisfy { $0 != 0 })
+        var mutes: [AudioObjectPropertyElement: Bool] = [:]
+        for address in muteAddresses(id) {
+            guard let value = getAudioProperty(id, selector: address.mSelector, scope: outputScope, element: address.mElement, defaultValue: UInt32(0)) else { return nil }
+            mutes[address.mElement] = value != 0
+        }
+        return .init(left: left, right: right, mutes: mutes)
     }
 
     private func restore(_ device: StereoHFP.Headset, audio: StereoHFP.Audio) -> Bool {
@@ -212,10 +214,9 @@ final class AirPodsStereoHFP: @unchecked Sendable {
         for (address, level) in zip(addresses, levels) {
             if setAudioProperty(id, address: address, value: level) != noErr { ok = false }
         }
-        if let muted = audio.muted {
-            for address in muteAddresses(id) {
-                if setAudioProperty(id, address: address, value: UInt32(muted ? 1 : 0)) != noErr { ok = false }
-            }
+        for (element, muted) in audio.mutes {
+            let address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: outputScope, mElement: element)
+            if setAudioProperty(id, address: address, value: UInt32(muted ? 1 : 0)) != noErr { ok = false }
         }
         return ok
     }

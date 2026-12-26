@@ -4,8 +4,8 @@ import Testing
 @Suite("Stereo HFP transitions")
 struct StereoHFPTests {
     private let pods = StereoHFP.Headset(output: 20, uid: "pods:output", input: 21)
-    private let initial = StereoHFP.Audio(left: 0.65, right: 0.65, muted: false)!
-    private let silent = StereoHFP.Audio(left: 0, right: 0, muted: false)!
+    private let initial = StereoHFP.Audio(left: 0.65, right: 0.65, mutes: [0: false])!
+    private let silent = StereoHFP.Audio(left: 0, right: 0, mutes: [0: false])!
     private let call = StereoHFP.Profile.handsFree(stereo: true)
 
     private func clamped() -> StereoHFP {
@@ -76,7 +76,7 @@ struct StereoHFPTests {
     }
 
     @Test func preserveChangesWhileArmedAndAfterSettling() throws {
-        let adjusted = try #require(StereoHFP.Audio(left: 0.3, right: 0.6, muted: true))
+        let adjusted = try #require(StereoHFP.Audio(left: 0.3, right: 0.6, mutes: [0: true]))
         var state = StereoHFP()
         for audio in [initial, adjusted] {
             _ = state.step(device: pods, wanted: true, profile: .music, audio: audio, playing: false, recording: false, now: 0)
@@ -89,7 +89,18 @@ struct StereoHFPTests {
         #expect(result.1 == .restore(adjusted))
         let release = state.step(device: pods, wanted: false, profile: call, audio: initial, playing: false, recording: false, now: 3)
         #expect(release.1 == .release(initial))
-        #expect(silent.muted == true)
+    }
+
+    @Test func zeroVolumeAndEachMuteElementSurviveAnInterruption() throws {
+        for mutes: [UInt32: Bool] in [[:], [0: false], [0: true], [1: true, 2: false], [1: false, 2: true], [2: true]] {
+            let audio = try #require(StereoHFP.Audio(left: 0, right: 0, mutes: mutes))
+            #expect(audio.mutes == mutes)
+            var state = StereoHFP()
+            _ = state.step(device: pods, wanted: true, profile: .music, audio: audio, playing: false, recording: false, now: 0)
+            _ = state.step(device: pods, wanted: true, profile: call, audio: initial, playing: true, recording: true, now: 1)
+            let result = state.step(device: pods, wanted: false, profile: call, audio: silent, playing: false, recording: false, now: 2)
+            #expect(result.1 == .release(audio))
+        }
     }
 
     @Test func neverChangeUnownedOrReusedDevices() {
@@ -110,8 +121,8 @@ struct StereoHFPTests {
     }
 
     @Test func onlyArmWhenIdleWithRestorableVolume() {
-        #expect(StereoHFP.Audio(left: .nan, right: 1, muted: false) == nil)
-        #expect(StereoHFP.Audio(left: 1, right: 1.1, muted: false) == nil)
+        #expect(StereoHFP.Audio(left: .nan, right: 1, mutes: [0: false]) == nil)
+        #expect(StereoHFP.Audio(left: 1, right: 1.1, mutes: [0: false]) == nil)
         for (playing, recording, audio) in [(false, true, initial), (true, false, initial), (false, false, nil)] {
             var state = StereoHFP()
             let result = state.step(device: pods, wanted: true, profile: .music, audio: audio, playing: playing, recording: recording, now: 0)

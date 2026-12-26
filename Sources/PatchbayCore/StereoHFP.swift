@@ -16,13 +16,13 @@ package struct StereoHFP: Sendable {
     package struct Audio: Equatable, Sendable {
         package let left: Float
         package let right: Float
-        package let muted: Bool?
+        package let mutes: [UInt32: Bool]
 
-        package init?(left: Float, right: Float, muted: Bool?) {
+        package init?(left: Float, right: Float, mutes: [UInt32: Bool]) {
             guard (0...1).contains(left), (0...1).contains(right) else { return nil }
             self.left = left
             self.right = right
-            self.muted = left == 0 && right == 0 ? true : muted
+            self.mutes = mutes
         }
     }
 
