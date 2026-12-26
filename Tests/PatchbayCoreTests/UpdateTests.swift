@@ -73,7 +73,8 @@ struct UpdateTests {
         model.updateProgress(.downloading, request: 1)
         model.updateProgress(.ready("1.1.3"), request: 1)
         if explicitRestart { model.update(.setting(.updateAction)) }
-        _ = model.takeActions()
+        let expected: [PickerAction] = explicitRestart ? [.update(.check(1)), .update(.install)] : [.update(.check(1))]
+        #expect(model.takeActions() == expected)
 
         model.updates?.terminationCancelled("Audio unavailable", stagedVersion: "1.1.3")
         #expect(model.updates?.status.button == "Restart to Update")
