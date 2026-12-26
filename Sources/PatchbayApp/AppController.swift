@@ -35,6 +35,7 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private var displayTimer: Timer?
     private var previousRoutes: [ActiveRoute] = []
     private var audioRefresh = RefreshGate()
+    private var queuedVolume: VolumeWrite?
     private var displayRefresh = RefreshGate()
     private var activityRefresh = RefreshGate()
     private var mediaKeyRefresh = RefreshGate()
@@ -322,6 +323,7 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
                 }
             case .selectDefault(let dev):
                 audioRefresh.invalidate()
+                queuedVolume = nil
                 audioQueue.async { [weak self, audio] in
                     let err: String?
                     do {
@@ -338,7 +340,11 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
                 }
             case .setVolume(let dev, let value):
                 audioRefresh.invalidate()
+                if queuedVolume?.replace(for: dev, value: value) == true { continue }
+                let write = VolumeWrite(device: dev, value: value)
+                queuedVolume = write
                 audioQueue.async { [weak self, audio, display] in
+                    guard let value = write.take() else { return }
                     let native = audio.nativeControls(for: dev)
                     do {
                         if native.volume.isAvailable {
@@ -355,6 +361,7 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
                 }
             case .setMuted(let dev, let muted):
                 audioRefresh.invalidate()
+                queuedVolume = nil
                 audioQueue.async { [weak self, audio, display] in
                     let native = audio.nativeControls(for: dev)
                     do {
