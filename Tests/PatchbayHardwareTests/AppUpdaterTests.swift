@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import LightweightCodeRequirements
 import Testing
 @testable import PatchbayCore
 @testable import PatchbayHardware
@@ -29,6 +30,11 @@ struct AppUpdaterTests {
         try Data("old".utf8).write(to: target.appendingPathComponent("Contents/MacOS/patchbay"))
         try Data("old".utf8).write(to: target.appendingPathComponent("Contents/Info.plist"))
         try Data("old".utf8).write(to: target.appendingPathComponent("marker"))
+        for directory in [target, bundle] {
+            let helpers = directory.appendingPathComponent("Contents/Helpers")
+            try files.createDirectory(at: helpers, withIntermediateDirectories: true)
+            try Data("helper".utf8).write(to: helpers.appendingPathComponent("m1ddc"))
+        }
         try files.createDirectory(at: bundle.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
         try Data("new".utf8).write(to: bundle.appendingPathComponent("Contents/MacOS/patchbay"))
         let info = [
@@ -55,6 +61,7 @@ struct AppUpdaterTests {
         let updater = try #require(AppUpdater(bundle: target, channel: .stable, build: build) { url in
             let binary = try Data(contentsOf: url.appendingPathComponent("Contents/MacOS/patchbay"))
             guard binary == Data("new".utf8) else { throw "Rejected test signature" }
+            return try LaunchCodeRequirement.allOf { SigningIdentifier(PatchbayConstants.bundleID) }
         })
         let feed = try UpdateFeed.parse(metadata, channel: .stable)
         try test(Fixture(target: target, archive: archive, metadata: metadata, updater: updater, feed: feed))
@@ -74,14 +81,14 @@ struct AppUpdaterTests {
         try fixture { f in
             let staged = try f.updater.stage(f.feed, archive: f.archive)
             #expect(throws: (any Error).self) {
-                try staged.install { _ in throw "Launch failed" }
+                try staged.install { _, _ in throw "Launch failed" }
             }
             #expect(try Data(contentsOf: f.target.appendingPathComponent("marker")) == Data("old".utf8))
         }
         try fixture { f in
             let staged = try f.updater.stage(f.feed, archive: f.archive)
             #expect(throws: (any Error).self) {
-                try staged.install { url in
+                try staged.install { url, _ in
                     try files.removeItem(at: url)
                     throw "Launch target disappeared"
                 }
@@ -94,7 +101,9 @@ struct AppUpdaterTests {
         try fixture { f in
             #expect(throws: (any Error).self) { try f.updater.verifyRelease(metadata: f.metadata) }
             try f.updater.stage(f.feed, archive: f.archive).install(relaunch: false)
-            let installed = try #require(AppUpdater(bundle: f.target, channel: .stable, build: 42) { _ in })
+            let installed = try #require(AppUpdater(bundle: f.target, channel: .stable, build: 42) { _ in
+                try LaunchCodeRequirement.allOf { SigningIdentifier(PatchbayConstants.bundleID) }
+            })
             try installed.verifyRelease(metadata: f.metadata)
             let wrongVersion = String(decoding: f.metadata, as: UTF8.self).replacingOccurrences(of: "1.1.3", with: "1.1.4")
             #expect(throws: (any Error).self) { try installed.verifyRelease(metadata: Data(wrongVersion.utf8)) }
@@ -108,7 +117,7 @@ struct AppUpdaterTests {
             do {
                 let staged = try f.updater.stage(f.feed, archive: f.archive)
                 #expect(throws: (any Error).self) {
-                    try staged.install { _ in
+                    try staged.install { _, _ in
                         try Data("newer".utf8).write(to: binary, options: .atomic)
                         throw "App replaced during launch"
                     }
@@ -139,6 +148,25 @@ struct AppUpdaterTests {
             try Data("more recent".utf8).write(to: binary, options: .atomic)
             #expect(throws: (any Error).self) { try staged.install(relaunch: false) }
             #expect(try Data(contentsOf: binary) == Data("more recent".utf8))
+        }
+    }
+
+    @Test func rejectsChangesToEitherHelper() throws {
+        try fixture { f in
+            let staged = try f.updater.stage(f.feed, archive: f.archive)
+            let helper = f.target.appendingPathComponent("Contents/Helpers/m1ddc")
+            try Data("replacement".utf8).write(to: helper, options: .atomic)
+            #expect(throws: (any Error).self) { try staged.install(relaunch: false) }
+            #expect(try Data(contentsOf: helper) == Data("replacement".utf8))
+        }
+        try fixture { f in
+            let updater = try #require(AppUpdater(bundle: f.target, channel: .stable, build: 41) { candidate in
+                let helper = candidate.appendingPathComponent("Contents/Helpers/m1ddc")
+                try Data("changed after checking the signature".utf8).write(to: helper, options: .atomic)
+                return try LaunchCodeRequirement.allOf { SigningIdentifier(PatchbayConstants.bundleID) }
+            })
+            #expect(throws: (any Error).self) { try updater.stage(f.feed, archive: f.archive) }
+            #expect(files.fileExists(atPath: f.target.appendingPathComponent("marker").path))
         }
     }
 

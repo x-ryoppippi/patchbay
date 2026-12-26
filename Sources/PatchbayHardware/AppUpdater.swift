@@ -1,27 +1,31 @@
 import CryptoKit
 import Darwin
 import Foundation
+import LightweightCodeRequirements
 import PatchbayCore
 import Synchronization
 
 private struct BundleIdentity: Equatable, Sendable {
     let directory: FileIdentity
     let executable: FileIdentity
+    let helper: FileIdentity
     let metadata: FileIdentity
 
     init?(_ url: URL) {
         guard let directory = FileIdentity(url, directory: true),
               let executable = FileIdentity(url.appendingPathComponent("Contents/MacOS/patchbay")),
+              let helper = FileIdentity(url.appendingPathComponent("Contents/Helpers/m1ddc")),
               let metadata = FileIdentity(url.appendingPathComponent("Contents/Info.plist")) else { return nil }
         self.directory = directory
         self.executable = executable
+        self.helper = helper
         self.metadata = metadata
     }
 
     func moved(to url: URL) -> Bool {
         guard let other = Self(url) else { return false }
         return directory.device == other.directory.device && directory.inode == other.directory.inode
-            && executable == other.executable && metadata == other.metadata
+            && executable == other.executable && helper == other.helper && metadata == other.metadata
     }
 }
 
@@ -30,7 +34,7 @@ package struct AppUpdater: Sendable {
     private let installed: BundleIdentity
     private let channel: UpdateChannel
     private let build: UInt64
-    private let verify: @Sendable (URL) throws -> Void
+    private let verify: @Sendable (URL) throws -> LaunchCodeRequirement
     package let downloadOnly: Bool
 
     package static func current() -> Self? {
@@ -41,15 +45,16 @@ package struct AppUpdater: Sendable {
               let version = app.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
               let build = UInt64(version), case .developerID(let team) = CodeSigning.current else { return nil }
         return Self(bundle: app.bundleURL.resolvingSymlinksInPath(), channel: channel, build: build) { url in
-            guard CodeSigning.verify(url, signedBy: .developerID(team), helper: false),
+            guard let requirement = CodeSigning.verify(url, signedBy: .developerID(team), helper: false),
                   VerifiedHelper(executable: url.appendingPathComponent("Contents/MacOS/patchbay"), verify: {
                       CodeSigning.verify($0, signedBy: .developerID(team), helper: true)
                   }) != nil else { throw "Update signature rejected" }
             try run("/usr/sbin/spctl", ["--assess", "--type", "execute", url.path], failure: "Gatekeeper rejected the update")
+            return requirement
         }
     }
 
-    init?(bundle: URL, channel: UpdateChannel, build: UInt64, verify: @escaping @Sendable (URL) throws -> Void) {
+    init?(bundle: URL, channel: UpdateChannel, build: UInt64, verify: @escaping @Sendable (URL) throws -> LaunchCodeRequirement) {
         guard let installed = BundleIdentity(bundle) else { return nil }
         self.bundle = bundle
         self.installed = installed
@@ -104,16 +109,16 @@ package struct AppUpdater: Sendable {
         }
     }
 
-    private func validate(_ url: URL, feed: UpdateFeed) throws -> BundleIdentity {
+    private func validate(_ url: URL, feed: UpdateFeed) throws -> (BundleIdentity, LaunchCodeRequirement) {
         let infoURL = url.appendingPathComponent("Contents/Info.plist")
         guard let identity = BundleIdentity(url) else { throw "Invalid update bundle" }
-        try verify(url)
+        let requirement = try verify(url)
         let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: infoURL), format: nil)
         guard let metadata = info as? [String: Any], feed.matches(metadata, channel: channel) else {
             throw "Update channel or version mismatch"
         }
         guard BundleIdentity(url) == identity else { throw "Update changed during verification" }
-        return identity
+        return (identity, requirement)
     }
 
     private static func download(_ url: URL, limit: Int, timeout: TimeInterval) async throws -> Data {
@@ -177,27 +182,28 @@ package struct AppUpdater: Sendable {
         }
 
         package func install(relaunch: Bool) throws {
-            try install { url in
+            try install { url, requirement in
                 guard relaunch else { return }
                 let process = Process()
                 process.executableURL = url.appendingPathComponent("Contents/MacOS/patchbay")
+                process.launchRequirement = requirement
                 process.arguments = ["--relaunch-after", String(getpid())]
                 try process.run()
             }
         }
 
-        func install(launch: (URL) throws -> Void) throws {
+        func install(launch: (URL, LaunchCodeRequirement) throws -> Void) throws {
             try state.withLock { state in
                 guard state == .pending else { throw "Update already used" }
                 state = .claimed
             }
             let target = updater.bundle
-            let replacement = try updater.validate(candidate, feed: feed)
+            let (replacement, requirement) = try updater.validate(candidate, feed: feed)
             guard feed.build > updater.build, BundleIdentity(target) == updater.installed else { throw "Installed app changed" }
             guard renamex_np(candidate.path, target.path, UInt32(RENAME_SWAP)) == 0 else { throw "Cannot replace Patchbay" }
             do {
                 guard replacement.moved(to: target), updater.installed.moved(to: candidate) else { throw "App changed during installation" }
-                try launch(target)
+                try launch(target, requirement)
             } catch {
                 let flags = replacement.moved(to: target) ? RENAME_SWAP : RENAME_EXCL
                 guard updater.installed.moved(to: candidate), renamex_np(candidate.path, target.path, UInt32(flags)) == 0 else {

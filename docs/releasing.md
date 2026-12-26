@@ -20,7 +20,7 @@ Try a bundle locally with `just package` (nightly, ad-hoc signed) or `just packa
 
 The in-app updater runs only in a Developer ID build with the stable or nightly feed. It checks the ZIP checksum, the app and helper identifiers, their signing team, Gatekeeper and the signed channel, version and build. Before exchanging the app directories it repeats verification and checks that the installed copy has not changed. An automatic restart waits for the original process to exit. An explicit quit installs without restarting. A translocated or read-only copy offers the channel's download instead.
 
-The helper is signed as `com.ryoppippi.patchbay.m1ddc`. Run `result/Contents/MacOS/patchbay --verify-helper` to verify it without contacting a display.
+The helper is signed as `com.ryoppippi.patchbay.m1ddc`. Patchbay binds each helper launch and update restart to the verified code directory hash. Developer ID builds also require the same signing team at launch. Local ad hoc builds accept only ad hoc helpers and disable updates. Run `result/Contents/MacOS/patchbay --verify-helper` to verify the helper without contacting a display.
 
 Before publishing, `just package-release` runs the signed executable with `--verify-release dist/update.json`. It checks that the app recognises its own signing team, helper, channel and build through the same validation used during an update. If a restart fails, Patchbay restores the original app. If a different installation has taken its place, Patchbay preserves the original under `.Patchbay-update-<UUID>/Patchbay.app` alongside the installed copy.
 

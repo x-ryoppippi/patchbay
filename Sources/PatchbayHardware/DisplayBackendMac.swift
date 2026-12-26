@@ -435,15 +435,13 @@ public final class DisplayBackendMac: DisplayBackend, @unchecked Sendable {
     }
 
     public static var hasVerifiedHelper: Bool {
-        VerifiedHelper.bundled?.executable != nil
+        VerifiedHelper.bundled?.makeProcess() != nil
     }
 
     private func runM1DDC(_ args: [String]) -> String? {
         ddcLock.lock()
         defer { ddcLock.unlock() }
-        guard let exe = VerifiedHelper.bundled?.executable else { return nil }
-        let proc = Process()
-        proc.executableURL = exe
+        guard let proc = VerifiedHelper.bundled?.makeProcess() else { return nil }
         proc.arguments = args
         let pipe = Pipe()
         proc.standardOutput = pipe
