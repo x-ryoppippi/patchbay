@@ -24,10 +24,12 @@ ci-check:
     done
     nix build --no-link "${checks[@]}"
 
-# Swift tests and the app bundle
-ci-build:
+[private]
+swift-tests:
     ./scripts/swift.nu test
-    ./scripts/build-app.nu result
+
+# Swift tests and the app bundle
+ci-build: swift-tests build
     ./scripts/docs-images.nu result/Contents/MacOS/patchbay --out target/docs-images
 
 # The release bundle as a tarball, which keeps the executable bits upload-artifact drops
@@ -43,7 +45,7 @@ size-report *args:
 warm-tests:
     ./scripts/swift.nu build --build-tests
 
-# Drive a built Patchbay.app with agent-desktop (scripts/e2e.nu run)
+# Exercise the built AppKit picker with fixture devices
 e2e app="result" *args:
     ./scripts/e2e.nu run "$@"
 

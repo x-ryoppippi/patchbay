@@ -61,9 +61,12 @@ final class NativePickerSuite {
         return descend(picker)
     }
 
+    private func label(_ title: String) -> NSTextField? {
+        views(NSTextField.self).first { $0.stringValue == title }
+    }
+
     private func row(_ title: String) throws -> NSView {
-        guard let label = views(NSTextField.self).first(where: { $0.stringValue == title }),
-              let row = label.superview as? HoverRowView else { throw "Missing control \(title)" }
+        guard let row = label(title)?.superview as? HoverRowView else { throw "Missing control \(title)" }
         return row.subviews.first { $0 is PatchbaySwitch } ?? row
     }
 
@@ -130,15 +133,21 @@ final class NativePickerSuite {
     }
 
     private func audio() throws {
+        try require(model.controlledDevice(.input)?.id == 4 && model.controlledDevice(.output)?.id == 1, "initial input and output")
+        try require(label("⌘− ⌘=") == nil && label("⌘J ⌘K") == nil, "shortcuts initially hidden")
         try click(row("Stereo HFP"))
         try require(model.priorities.stereoHFP, "Stereo HFP switch")
         try capture("airpods-controls")
         try click(device("MacBook Pro Speakers"))
         try require(model.selectedKey == device("MacBook Pro Speakers").rowKey, "click focuses the speakers")
         try require(model.controlledDevice(.output)?.id == 1, "click leaves the active output alone")
+        try capture("selected-speakers")
         try key(36, "\r")
         try require(model.controlledDevice(.output)?.id == 2, "Return switches output")
-        try capture("selected-speakers")
+        model.markActive(id: 3, direction: .output)
+        model.applyPriorities()
+        render()
+        try require(model.controlledDevice(.output)?.id == 3, "manual mode accepts an external route change")
         try key(17, "t", modifiers: .command)
         try require(model.priorities.automatic && model.controlledDevice(.output)?.id == 1, "priority restores AirPods")
         model.markActive(id: 3, direction: .output)
@@ -164,42 +173,52 @@ final class NativePickerSuite {
         guard let deadline = model.shortcutDeadline else { throw "No shortcut deadline" }
         model.update(.tick(deadline))
         render()
-        try require(views(NSTextField.self).contains { $0.stringValue == "⌘− ⌘=" }, "holding Command shows shortcuts")
+        try require(label("⌘− ⌘=") != nil, "holding Command shows shortcuts")
         try capture("shortcuts-held")
         try key(55, "", type: .flagsChanged)
-        try require(!model.showShortcuts, "releasing Command hides shortcuts")
+        try require(!model.showShortcuts && label("⌘− ⌘=") == nil, "releasing Command hides shortcuts")
         try click(row("Settings"))
         try click(row("Skip built-in mic when lid is closed"))
-        try click(row("Bluetooth disconnection"))
         try click(row("Settings"))
         model.lidClosed = true
         model.applyPriorities()
         render()
-        try require(model.controlledDevice(.input)?.id == 5, "lid change selects an available input")
+        try require(model.controlledDevice(.input)?.id == 5 && label("Lid closed") != nil, "lid change selects an available input")
         try capture("lid-closed")
         model.lidClosed = false
+        model.applyPriorities()
         render()
+        try require(model.controlledDevice(.input)?.id == 5 && label("Lid closed") == nil, "opening the lid preserves the manual input")
     }
 
     private func bluetooth() throws {
         try drag(from: point(device("Sony Headphones")), to: point(device("Studio Display")), clicks: 2)
         try require(model.devices.allSatisfy { model.bluetooth.status(for: $0) == .idle }, "drag does not request Bluetooth")
+        try click(device("Sony Headphones"))
+        try require(!requested(.connect(.output)), "first click does not connect")
         try click(device("Sony Headphones"), clicks: 2)
-        try require(requested(.connect(.output)), "double-click requests Bluetooth")
+        try require(requested(.connect(.output)) && label("Connecting…") != nil, "double-click requests Bluetooth")
         try capture("connecting")
         setConnected(true)
-        try require(model.controlledDevice(.output)?.id == 1, "connecting leaves the route alone")
+        try require(model.controlledDevice(.output)?.id == 1 && label("Connecting…") == nil, "connecting leaves the route alone")
+        guard let gated = try device("Sony Headphones").onContextMenu?() else { throw "Missing device menu" }
+        try require(gated.item(withTitle: "Move Up") != nil && gated.item(withTitle: "Disconnect") == nil, "disconnect is hidden by default")
+        try click(row("Settings"))
+        try click(row("Bluetooth disconnection"))
+        try click(row("Settings"))
         guard let menu = try device("Sony Headphones").onContextMenu?(),
               let index = menu.items.firstIndex(where: { $0.title == "Disconnect" }) else {
             throw "Missing Bluetooth menu item"
         }
         menu.performActionForItem(at: index)
-        try require(requested(.disconnect), "menu requests Bluetooth disconnection")
+        try require(requested(.disconnect) && label("Disconnecting…") != nil, "menu requests Bluetooth disconnection")
         setConnected(false)
+        try require(label("Disconnecting…") == nil, "disconnection clears the pending label")
         try click(device("Sony Headphones"))
         try key(36, "\r")
-        try require(requested(.connect(.output)), "Return requests Bluetooth")
+        try require(requested(.connect(.output)) && label("Connecting…") != nil, "Return requests Bluetooth")
         setConnected(true)
+        try require(model.controlledDevice(.output)?.id == 1 && model.selectedKey == device("Sony Headphones").rowKey, "Return connects before switching")
         try key(36, "\r")
         try require(model.controlledDevice(.output)?.name == "Sony Headphones", "Return selects connected device")
         try capture("connected")
@@ -248,7 +267,7 @@ final class NativePickerSuite {
         try require(model.previewOpacity == nil && model.priorities.panelOpacityOffset != PanelOpacity(), "drag commits opacity")
         try click(row("Hardware keys control the display"))
         try click(row("Allow in System Settings"))
-        try require(model.keyAccess == .active, "fixture Accessibility grant")
+        try require(model.keyAccess == .active && label("Allow in System Settings") == nil, "fixture Accessibility grant")
         try click(row("Install updates automatically"))
         try require(!model.priorities.autoUpdate, "disable automatic updates")
         try click(row("Check for Updates"))
@@ -256,10 +275,10 @@ final class NativePickerSuite {
         model.updateProgress(.downloading, request: 1)
         model.updateProgress(.ready("1.2.0"), request: 1)
         render()
-        try require(views(NSTextField.self).contains { $0.stringValue == model.version }, "bundle version in Settings")
+        try require(label(model.version) != nil, "bundle version in Settings")
         print(model.version)
         try click(row("Keyboard Shortcuts"))
-        try require(model.shortcutsOpen, "keyboard shortcut reference")
+        try require(model.shortcutsOpen && label("⌘J ⌘K") != nil, "keyboard shortcut reference")
         try capture("settings-version")
         try click(row("Restart to Update"))
         try require(actions.contains(.update(.install)), "request restart without installing anything")

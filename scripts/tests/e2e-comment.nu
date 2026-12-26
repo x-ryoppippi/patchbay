@@ -47,6 +47,15 @@ let failure = try {
             stale: false
         }
         {
+            name: picker-failure
+            event: pull_request
+            token: false
+            failed: false
+            existing: false
+            stale: false
+            result: failure
+        }
+        {
             name: upload-failure
             event: push
             token: true
@@ -166,6 +175,7 @@ let failure = try {
             HEAD_BRANCH: feature
             SOURCE_REPO: (if ($case.fork? | default false) { 'contributor/fork' } else { 'owner/repo' })
             RUNNER_TEMP: $work
+            GH_PICKER_RESULT: ($case.result? | default 'success')
         } { ^bash --noprofile --norc $report | complete }
         if $run.exit_code != 0 { print --stderr $run.stderr }
         assert ($run.exit_code == 0) $'reporting failed: ($case.name)'
@@ -180,7 +190,8 @@ let failure = try {
         } else {
             let body = open --raw $posted
             assert ($body | str starts-with '<!-- patchbay-e2e -->') 'report marker must survive'
-            assert ($body | str contains 'E2E passed on 1234567') 'report must preserve the tested commit and result'
+            let heading = if $case.result? == 'failure' { 'E2E failure on 1234567' } else { 'E2E passed on 1234567' }
+            assert ($body | str contains $heading) 'report must preserve the tested commit and result'
             assert (
                 $body
                 | str contains '[Log and detailed evidence](https://github.com/owner/repo/actions/runs/42/artifacts/12)'
