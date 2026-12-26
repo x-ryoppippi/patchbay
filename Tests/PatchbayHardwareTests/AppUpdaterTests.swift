@@ -19,7 +19,7 @@ struct AppUpdaterTests {
 
     private func fixture(
         build: UInt64 = 41, channel: UpdateChannel = .stable, translocated: Bool = false,
-        signedBuild: String = "42", signedID: String = PatchbayConstants.bundleID,
+        signedChannel: UpdateChannel? = nil, signedBuild: String = "42", signedID: String = PatchbayConstants.bundleID,
         test: (Fixture) throws -> Void
     ) throws {
         let root = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
@@ -37,12 +37,14 @@ struct AppUpdaterTests {
         }
         try files.createDirectory(at: bundle.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
         try Data("new".utf8).write(to: bundle.appendingPathComponent("Contents/MacOS/patchbay"))
+        let version = channel == .stable ? "1.1.3" : "1.1.3-nightly.42+abc1234"
+        let tag = channel == .stable ? "v" + version : "nightly"
         let info = [
             "CFBundleIdentifier": signedID,
             "CFBundleExecutable": "patchbay",
             "CFBundleVersion": signedBuild,
-            "CFBundleShortVersionString": "1.1.3",
-            "PatchbayUpdateFeed": channel.rawValue
+            "CFBundleShortVersionString": version,
+            "PatchbayUpdateFeed": (signedChannel ?? channel).rawValue
         ]
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
             .write(to: bundle.appendingPathComponent("Contents/Info.plist"))
@@ -56,14 +58,14 @@ struct AppUpdaterTests {
         let archive = try Data(contentsOf: zip)
         let digest = SHA256.hash(data: archive).map { String(format: "%02x", $0) }.joined()
         let metadata = Data("""
-        {"version":"1.1.3","build":42,"url":"https://github.com/x-ryoppippi/patchbay/releases/download/v1.1.3/Patchbay-macos-arm64.zip","sha256":"\(digest)"}
+        {"version":"\(version)","build":42,"url":"https://github.com/x-ryoppippi/patchbay/releases/download/\(tag)/Patchbay-macos-arm64.zip","sha256":"\(digest)"}
         """.utf8)
-        let updater = try #require(AppUpdater(bundle: target, channel: .stable, build: build) { url in
+        let updater = try #require(AppUpdater(bundle: target, channel: channel, build: build) { url in
             let binary = try Data(contentsOf: url.appendingPathComponent("Contents/MacOS/patchbay"))
             guard binary == Data("new".utf8) else { throw "Rejected test signature" }
             return try LaunchCodeRequirement.allOf { SigningIdentifier(PatchbayConstants.bundleID) }
         })
-        let feed = try UpdateFeed.parse(metadata, channel: .stable)
+        let feed = try UpdateFeed.parse(metadata, channel: channel)
         try test(Fixture(target: target, archive: archive, metadata: metadata, updater: updater, feed: feed))
         let remaining = try files.contentsOfDirectory(atPath: target.deletingLastPathComponent().path)
         #expect(remaining == ["Patchbay.app"])
@@ -97,11 +99,13 @@ struct AppUpdaterTests {
         }
     }
 
-    @Test func verifyPackagedReleaseAgainstItsOwnFeed() throws {
-        try fixture { f in
+    @Test(arguments: UpdateChannel.allCases)
+    func verifyPackagedReleaseAgainstItsOwnFeed(channel: UpdateChannel) throws {
+        try fixture(channel: channel) { f in
+            #expect(try f.updater.check(data: f.metadata) == f.feed)
             #expect(throws: (any Error).self) { try f.updater.verifyRelease(metadata: f.metadata) }
             try f.updater.stage(f.feed, archive: f.archive).install(relaunch: false)
-            let installed = try #require(AppUpdater(bundle: f.target, channel: .stable, build: 42) { _ in
+            let installed = try #require(AppUpdater(bundle: f.target, channel: channel, build: 42) { _ in
                 try LaunchCodeRequirement.allOf { SigningIdentifier(PatchbayConstants.bundleID) }
             })
             try installed.verifyRelease(metadata: f.metadata)
@@ -214,9 +218,15 @@ struct AppUpdaterTests {
             #expect(f.updater.downloadOnly)
             #expect(throws: (any Error).self) { try f.updater.stage(f.feed, archive: f.archive) }
         }
-        for (channel, build, id) in [(UpdateChannel.nightly, "42", PatchbayConstants.bundleID),
-                                     (.stable, "41", PatchbayConstants.bundleID), (.stable, "42", "another.app")] {
-            try fixture(channel: channel, signedBuild: build, signedID: id) { f in
+        for channel in UpdateChannel.allCases {
+            let other: UpdateChannel = channel == .stable ? .nightly : .stable
+            try fixture(channel: channel, signedChannel: other) { f in
+                #expect(throws: (any Error).self) { try UpdateFeed.parse(f.metadata, channel: other) }
+                #expect(throws: (any Error).self) { try f.updater.stage(f.feed, archive: f.archive) }
+            }
+        }
+        for (build, id) in [("41", PatchbayConstants.bundleID), ("42", "another.app")] {
+            try fixture(signedBuild: build, signedID: id) { f in
                 #expect(throws: (any Error).self) { try f.updater.stage(f.feed, archive: f.archive) }
             }
         }
