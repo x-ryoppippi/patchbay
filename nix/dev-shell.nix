@@ -2,6 +2,7 @@
   perSystem =
     {
       config,
+      lib,
       pkgs,
       ...
     }:
@@ -16,7 +17,7 @@
         gitleaks
       ];
     in
-    {
+    lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
       devShells.default = pkgs.mkShellNoCC {
         packages =
           with pkgs;

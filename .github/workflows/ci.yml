@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   check:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,6 +28,7 @@ jobs:
       - run: nix run --inputs-from . nixpkgs#just -- ci-check
 
   changes:
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -53,7 +54,7 @@ jobs:
 
   build:
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: ${{ !cancelled() && (needs.changes.result == 'skipped' || needs.changes.outputs.app == 'true') }}
     runs-on: macos-26
     timeout-minutes: 90
     steps:

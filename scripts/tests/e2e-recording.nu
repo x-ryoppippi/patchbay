@@ -2,6 +2,7 @@
 #! nix shell --inputs-from ../.. nixpkgs#nushell --command nu --no-config-file
 
 use ../e2e-recording.nu record
+use ./fixture.nu install-command
 
 def assert [condition: bool, message: string] {
     if not $condition { error make {msg: $message} }
@@ -13,9 +14,7 @@ let failure = try {
     let bin = $root | path join bin
     mkdir $bin
     for name in [timeout ffmpeg ffprobe] {
-        let destination = $bin | path join $name
-        cp scripts/tests/fixtures/e2e-video.nu $destination
-        ^chmod +x $destination
+        install-command scripts/tests/fixtures/e2e-video.nu ($bin | path join $name)
     }
     for kind in [
         none

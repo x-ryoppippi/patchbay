@@ -1,6 +1,8 @@
 #!/usr/bin/env nix
 #! nix shell --inputs-from ../.. nixpkgs#nushell --command nu --no-config-file
 
+use ./fixture.nu install-command
+
 def assert [condition: bool, message: string] {
     if not $condition { error make {msg: $message} }
 }
@@ -11,9 +13,9 @@ let failure = try {
     let bin = $root | path join bin
     mkdir $bin
     ln --symbolic $nu.current-exe ($bin | path join nix)
-    let gh = $bin | path join gh
-    cp scripts/tests/fixtures/e2e-gh.nu $gh
-    ^chmod +x $gh
+    install-command scripts/tests/fixtures/e2e-gh.nu ($bin | path join gh)
+    mkdir ($root | path join scripts)
+    install-command scripts/e2e-assets.nu ($root | path join scripts e2e-assets.nu)
     let fixtures = $root | path join fixtures
     mkdir $fixtures
     0x[89 50 4E 47 0D 0A 1A 0A] | save ($fixtures | path join frame.png)
@@ -176,7 +178,10 @@ let failure = try {
             SOURCE_REPO: (if ($case.fork? | default false) { 'contributor/fork' } else { 'owner/repo' })
             RUNNER_TEMP: $work
             GH_PICKER_RESULT: ($case.result? | default 'success')
-        } { ^bash --noprofile --norc $report | complete }
+        } {
+            cd $root
+            ^bash --noprofile --norc $report | complete
+        }
         if $run.exit_code != 0 { print --stderr $run.stderr }
         assert ($run.exit_code == 0) $'reporting failed: ($case.name)'
         let commands = open --raw $calls

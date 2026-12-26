@@ -18,8 +18,6 @@ just ci-check
 just ci-build
 ```
 
-Blacksmith also runs Hestia cache GC daily with a manual dry-run option.
-
 ## What CI runs
 
 Every workflow step that builds, tests or formats calls a `just` recipe, so the same command runs locally from the development shell. A workflow passes only what belongs to its runner, such as `$RUNNER_TEMP` paths and the commit; the rest lives in the justfile. Jobs run recipes with the flake’s pinned `just`, `nix run --inputs-from . nixpkgs#just -- <recipe>`. The recipes use the default shell and invoke executable Nushell scripts. Each script’s Nix shebang supplies its pinned interpreter. From the repository root, run a script directly with `./scripts/nightly.nu --help`, or use `nu scripts/nightly.nu --help` in the development shell.
@@ -36,7 +34,9 @@ Every workflow step that builds, tests or formats calls a `just` recipe, so the 
 
 ## Branch rules
 
-The ruleset in `.github/rulesets/main.json` requires `check` and `pr-title` and uses a squash merge queue. The queue reruns `check` on the proposed merge and skips the title check. The macOS `build` job runs when `changes` detects a change that could affect the app. A failed picker scenario fails `build`. The merge queue does not wait for this job, so check its result before releasing. To run the full build on a documentation change, add `ci:full` and push or use **Re-run all jobs** to repeat the path filter.
+The ruleset in `.github/rulesets/main.json` requires `check` and `pr-title`. Both use Linux runners. The squash merge queue reruns `check` on the proposed merge and skips the title check. The macOS 26 `build` job runs Swift tests, builds the app once and uses it for documentation images, the downloadable archive and the AppKit tests. A failed picker scenario fails `build`. The merge queue does not wait for this job, so check its result before releasing.
+
+On pull requests and queued merges, `changes` skips the macOS build for documentation-only edits. Add `ci:full` and push or use **Re-run all jobs** to repeat the path filter. Pushes to `main` and manual runs start the build directly.
 
 ## Architecture
 
@@ -166,7 +166,7 @@ The `bundle-inputs` Nix package supplies m1ddc, its licence and both icons. The 
 
 Entering the development shell sets up Git hooks (`nix/repo-hooks.nix`, run by [hk](https://hk.jdx.dev)): treefmt and `gitleaks protect` on each commit, the Conventional Commit title check on each commit message, and `treefmt --fail-on-change` and `gitleaks detect` on each push. What treefmt fixes on commit goes into that commit. The hooks are config-based hooks, which need Git 2.54 or later; older Git skips them without a warning. Every worktree of the clone runs the hooks of the branch it has checked out, and refuses commits until its development shell has started once. Never skip them with `HK=0` or `--no-verify`; if a commit reports that the worktree has no hooks set up, enter its development shell.
 
-On every pull request, the `autofix.ci` workflow runs `nix fmt`, and autofix.ci commits the fixes, so unformatted files come back formatted instead of failing CI. autofix.ci accepts fixes only from a workflow with that exact name. The flake targets only aarch64-darwin, but it exports the same treefmt configuration as `formatter.x86_64-linux`, so the workflow runs on a cheap Linux runner. The `treefmt` check in CI still fails where autofix.ci can't commit, such as a pull request from a fork that hasn't installed the app, and on what the formatters report but can't fix, such as a typo, a [comment](#comments), an actionlint error or a zizmor finding. The workflow also runs on every push to `main`, without formatting or committing anything, because Blacksmith saves the job's Nix store only from `main`; without it, every pull request would download the formatter and Nushell again.
+`autofix.ci` runs `nix fmt` on pull requests and commits any fixes. The required `treefmt` check also reports errors the formatters cannot fix, including spelling, [comments](#comments), Actionlint and Zizmor findings. Both use the same `x86_64-linux` formatter. Local development uses `aarch64-darwin` with the same rules.
 
 ## Comments
 
