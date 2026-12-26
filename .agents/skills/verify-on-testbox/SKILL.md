@@ -5,7 +5,7 @@ description: Run a change on a Blacksmith Testbox and record a video of it for t
 
 # Verify on Testbox
 
-1. Make the E2E scenario in `scripts/e2e/` exercise the change, so that the recording shows it. Don't add a unit test for what E2E already shows.
+1. Make the E2E scenario in `Sources/PatchbayApp/NativePickerSuite.swift` exercise the change, so that the recording shows it. Don't add a unit test for what E2E already shows.
 2. Commit and push the branch.
 3. From the worktree root, in the development shell, warm up a box. `origin` must name `x-ryoppippi/patchbay`.
 
@@ -33,5 +33,5 @@ If a fix is needed, push it and record again.
 
 ## Boundaries
 
-- Never run the E2E suite on a Mac in use: its snapshots and video hold whatever the panel lists. Use the headless fixture picker (`scripts/check-picker.nu`, `just docs-images`) instead.
+- Run screen recordings and live-device scenarios only on a disposable Mac. Use the offscreen fixture picker (`just e2e result` or `just docs-images`) for local checks.
 - Check which files the first run will sync; untracked files are sent too.

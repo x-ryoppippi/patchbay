@@ -37,7 +37,23 @@ def --wrapped main [...args: string] {
         return
     }
     if ($request | str contains '/jobs') {
-        print 'success'
+        let query = $args | last
+        {
+            jobs: [
+                {
+                    name: build
+                    steps: [
+                        {
+                            name: 'Native picker E2E'
+                            conclusion: ($env.GH_PICKER_RESULT? | default 'success')
+                        }
+                    ]
+                }
+            ]
+        }
+        | to json --raw
+        | ^jq -r $query
+        | print
         return
     }
     if ($request | str contains 'pulls?state=open') {

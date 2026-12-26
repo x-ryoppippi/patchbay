@@ -1,6 +1,6 @@
 {
   perSystem =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     let
       dmg-background =
         pkgs.runCommand "patchbay-dmg-background"
@@ -18,12 +18,16 @@
     in
     {
       packages = {
+        changelogithub = pkgs.callPackage ./changelogithub { };
+      }
+      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
         bundle-inputs =
           pkgs.runCommand "patchbay-bundle-inputs"
             {
               nativeBuildInputs = with pkgs; [
                 nushell
                 oxipng
+                pngquant
                 python3Packages.icnsutil
                 resvg
               ];
@@ -37,7 +41,6 @@
             '';
         inherit dmg-background;
         inherit (pkgs) m1ddc;
-        changelogithub = pkgs.callPackage ./changelogithub { };
         blacksmith = pkgs.callPackage ./blacksmith.nix { };
       };
     };

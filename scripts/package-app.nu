@@ -1,7 +1,22 @@
 #!/usr/bin/env nix
 #! nix shell --inputs-from .. nixpkgs#nushell --command nu --no-config-file
 
-use bundle.nu [copy-bundle zip-bundle]
+use bundle.nu [bundle-inputs copy-bundle zip-bundle]
+
+const ICONS = {stable: patchbay, nightly: patchbay-nightly}
+
+export def select-icon [resources: path, channel: string]: nothing -> string {
+    let icon = $ICONS | get $channel
+    let filename = $"($icon).icns"
+    let target = $resources | path join $filename
+    if not ($target | path exists) {
+        ^install -m 644 (bundle-inputs | path join $filename) $target
+    }
+    for other in ($ICONS | values | where $it != $icon) {
+        rm --force ($resources | path join $"($other).icns")
+    }
+    $icon
+}
 
 def resolved-parts [value: path] {
     mut parent = $value | path expand --no-symlink
@@ -65,12 +80,11 @@ def main [
     ^/usr/bin/plutil -replace CFBundleShortVersionString -string $release.version $plist
     ^/usr/bin/plutil -replace CFBundleVersion -string $build $plist
     ^/usr/bin/plutil -insert PatchbayUpdateFeed -string $release.feed $plist
-    if $channel == nightly {
-        ^/usr/bin/plutil -replace CFBundleIconFile -string patchbay-nightly $plist
-    }
+    let icon = select-icon ($bundle | path join Contents Resources) $channel
+    ^/usr/bin/plutil -replace CFBundleIconFile -string $icon $plist
 
     let timestamp = if $identity == "-" { [] } else { [--timestamp] }
-    ^/usr/bin/codesign --force --options runtime ...$timestamp --sign $identity ($bundle | path join Contents/Helpers/m1ddc)
+    ^/usr/bin/codesign --force --options runtime --identifier com.ryoppippi.patchbay.m1ddc ...$timestamp --sign $identity ($bundle | path join Contents/Helpers/m1ddc)
     ^/usr/bin/codesign --force --options runtime ...$timestamp --entitlements packaging/Entitlements.plist --sign $identity $bundle
     ^/usr/bin/codesign --verify --deep --strict --verbose=2 $bundle
 
@@ -102,6 +116,10 @@ def main [
         sha256: (open --raw $zip | hash sha256)
     }
     $feed | to json | save ($out | path join update.json)
+    if $notarize and $app == null {
+        let executable = $bundle | path join Contents MacOS patchbay
+        ^$executable --verify-release ($out | path join update.json)
+    }
     $feed
 }
 

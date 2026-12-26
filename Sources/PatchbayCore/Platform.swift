@@ -1,5 +1,31 @@
 import Foundation
 
+public struct RefreshGate: Sendable {
+    private var active = false
+    private var pending = false
+
+    public init() {}
+
+    public mutating func begin(periodic: Bool = false) -> Bool {
+        guard !active else {
+            if !periodic { invalidate() }
+            return false
+        }
+        active = true
+        return true
+    }
+
+    public mutating func invalidate() {
+        if active { pending = true }
+    }
+
+    public mutating func finish() -> Bool {
+        active = false
+        defer { pending = false }
+        return pending
+    }
+}
+
 public protocol AudioBackend: Sendable {
     func devices() throws -> [Device]
     func defaultDeviceID(_ direction: Direction) -> UInt32?
@@ -18,8 +44,7 @@ public protocol BluetoothBackend: Sendable {
 }
 
 public protocol DisplayBackend: Sendable {
-    func displays() -> [Display]
-    func screens() -> [Screen]
+    func displayInventory() -> (displays: [Display], screens: [Screen])
     func screenModes(id: UInt32) -> ModeList
     func setScreenMode(id: UInt32, uuid: String, resolution: Resolution) throws -> ModeTarget
     func brightness(for display: Display) -> Float?
@@ -131,17 +156,12 @@ public final class FixtureBackend: AudioBackend, BluetoothBackend, DisplayBacken
     public func pairedDevices() -> [BluetoothDevice] { mockPaired }
     public func connect(address: String) throws {}
     public func disconnect(address: String) throws {}
-    public func displays() -> [Display] {
-        [
-            Display(uuid: "studio", name: "Editing Monitor"),
-            Display(uuid: "desk", name: "Desk Monitor")
-        ]
-    }
-    public func screens() -> [Screen] {
-        [
+    public func displayInventory() -> (displays: [Display], screens: [Screen]) {
+        let screens = [
             Screen(id: 1001, uuid: "studio", name: "Editing Monitor", builtin: false),
             Screen(id: 1002, uuid: "desk", name: "Desk Monitor", builtin: false)
         ]
+        return (screens.map { Display(uuid: $0.uuid, name: $0.name) }, screens)
     }
     public func screenModes(id: UInt32) -> ModeList {
         id == 1001 ? fixtureUltrawideModes() : fixtureDeskModes()

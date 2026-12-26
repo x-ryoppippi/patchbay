@@ -90,6 +90,11 @@ func audioDeviceIsAlive(_ id: AudioObjectID) -> Bool {
     (getAudioProperty(id, selector: kAudioDevicePropertyDeviceIsAlive, defaultValue: UInt32(0)) ?? 0) != 0
 }
 
+func isBluetoothAudioDevice(transport: UInt32?, uid: String?) -> Bool {
+    transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+        || uid.flatMap(addressFromAudioUID) != nil
+}
+
 func audioDeviceMatchesUID(_ id: AudioObjectID, uid: String) -> Bool {
     audioDeviceIsAlive(id) && getAudioStringProperty(id, selector: kAudioDevicePropertyDeviceUID) == uid
 }
@@ -208,9 +213,7 @@ public final class CoreAudioBackend: AudioBackend, @unchecked Sendable {
                 continue
             }
             let transport = getAudioProperty(id, selector: kAudioDevicePropertyTransportType, defaultValue: UInt32(0)) ?? 0
-            let isBT = transport == kAudioDeviceTransportTypeBluetooth
-                || transport == kAudioDeviceTransportTypeBluetoothLE
-                || addressFromAudioUID(uid) != nil
+            let isBT = isBluetoothAudioDevice(transport: transport, uid: uid)
             let builtIn = transport == kAudioDeviceTransportTypeBuiltIn
             for dir in [Direction.output, Direction.input] {
                 let scope = scopeFor(dir)
@@ -358,6 +361,10 @@ public final class CoreAudioBackend: AudioBackend, @unchecked Sendable {
 
     public func stepAirPods(enabled: Bool) -> (UInt32, String)? {
         airpods.step(enabled: enabled)
+    }
+
+    public func releaseAirPods() -> Bool {
+        airpods.stop()
     }
 
     public func macosControlsVolume(_ device: Device) -> Bool {

@@ -3,7 +3,7 @@ import PatchbayCore
 import PatchbayHardware
 
 @MainActor
-private func renderViewToPNG(_ view: NSView, url: URL) -> Bool {
+func renderViewToPNG(_ view: NSView, url: URL) -> Bool {
     view.layoutSubtreeIfNeeded()
     let size = view.bounds.size
     let scale = 2
@@ -84,6 +84,14 @@ private func runBench(iterations: Int) -> Int32 {
     }
     let dt = Double(DispatchTime.now().uptimeNanoseconds - t0) / Double(iterations) / 1_000_000.0
     print(String(format: "appkit_render_avg_ms=%.3f iters=%d", dt, iterations))
+    do {
+        let suite = NativePickerSuite(output: FileManager.default.temporaryDirectory, visible: false)
+        let elapsed = try suite.navigationMilliseconds(iterations: iterations)
+        print(String(format: "appkit_navigation_avg_ms=%.4f iters=%d", elapsed, iterations))
+    } catch {
+        FileHandle.standardError.write(Data("Navigation benchmark failed: \(error)\n".utf8))
+        return 1
+    }
     return 0
 }
 
@@ -174,8 +182,41 @@ private enum AppHolder {
 @MainActor
 private func startMain() {
     let args = Array(CommandLine.arguments.dropFirst())
+    if args.count == 2, args[0] == "--relaunch-after", let parent = pid_t(args[1]) {
+        AppUpdater.waitForExit(of: parent)
+    }
+    if args == ["--verify-helper"] {
+        exit(DisplayBackendMac.hasVerifiedHelper ? 0 : 1)
+    }
+    if args.first == "--verify-release" {
+        do {
+            guard args.count == 2, let updater = AppUpdater.current(), DisplayBackendMac.hasVerifiedHelper else {
+                throw "Release signatures or update settings rejected"
+            }
+            try updater.verifyRelease(metadata: Data(contentsOf: URL(fileURLWithPath: args[1])))
+            exit(0)
+        } catch {
+            FileHandle.standardError.write(Data("Release verification failed: \(error)\n".utf8))
+            exit(1)
+        }
+    }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
+
+    if args.contains("--e2e-window") {
+        guard args.first == "--e2e-window", args.count == 2 || (args.count == 3 && args[2] == "--visible") else {
+            exit(64)
+        }
+        app.finishLaunching()
+        do {
+            let suite = NativePickerSuite(output: URL(fileURLWithPath: args[1]), visible: args.count == 3)
+            try suite.run()
+            exit(0)
+        } catch {
+            FileHandle.standardError.write(Data("Native picker failed: \(error)\n".utf8))
+            exit(1)
+        }
+    }
 
     if args.count >= 2 && args[0] == "--render" {
         exit(renderScreenshots(directory: args[1]))
@@ -194,6 +235,7 @@ private func startMain() {
         exit(0)
     }
     if args.contains("--bench") {
+        app.finishLaunching()
         exit(runBench(iterations: 100))
     }
 
@@ -208,6 +250,7 @@ private func startMain() {
 
     let controller = AppController()
     AppHolder.controller = controller
+    app.delegate = controller
     if args.contains("--open") {
         controller.openPicker(click: nil)
     }

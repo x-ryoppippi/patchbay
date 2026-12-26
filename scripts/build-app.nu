@@ -1,9 +1,12 @@
 #!/usr/bin/env nix
 #! nix shell --inputs-from .. nixpkgs#nushell --command nu --no-config-file
 
+use ./bundle.nu bundle-inputs
+use ./swift.nu run-swift
+
 def main [out: path = "result"] {
-    ^./scripts/swift.nu build -c release
-    let inputs = ^nix build --no-link --print-out-paths .#bundle-inputs | str trim
+    run-swift build -c release
+    let inputs = bundle-inputs
     let contents = $out | path join Contents
     let executable = $contents | path join MacOS patchbay
     let helper_path = $contents | path join Helpers m1ddc
@@ -14,7 +17,7 @@ def main [out: path = "result"] {
     ^install -m 755 .build/release/patchbay $executable
     ^/usr/bin/strip -x $executable
     ^install -m 755 ($inputs | path join m1ddc) $helper_path
-    for name in [m1ddc-LICENSE patchbay.icns patchbay-nightly.icns] {
+    for name in [m1ddc-LICENSE patchbay.icns] {
         ^install -m 644 ($inputs | path join $name) ($resources | path join $name)
     }
     let licence = open --raw ($resources | path join m1ddc-LICENSE)
@@ -35,7 +38,8 @@ def main [out: path = "result"] {
             error make {msg: $'($file) links to the Nix store'}
         }
     }
-    ^/usr/bin/codesign --force --sign - $helper_path
+    ^/usr/bin/codesign --force --identifier com.ryoppippi.patchbay.m1ddc --sign - $helper_path
     ^/usr/bin/codesign --force --sign - $out
     ^/usr/bin/codesign --verify --deep --strict $out
+    ^$executable --verify-helper
 }

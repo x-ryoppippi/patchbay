@@ -8,6 +8,8 @@ final class PickerContentView: NSView {
     private let document = FlippedView()
     private var rowViews: [DeviceRowView] = []
     private var menuProxies: [MenuActionProxy] = []
+    private enum Drag { case volume(Device), other }
+    private var drag: Drag?
     private let headless: Bool
     var onMsg: ((PickerMsg) -> Void)?
 
@@ -98,10 +100,34 @@ final class PickerContentView: NSView {
         onMsg?(.cmdHeld(cmd))
     }
 
-    func render(_ model: PickerModel) {
+    private func sendDrag(_ message: PickerMsg, finished: Bool, tracking: Drag = .other) {
+        drag = finished ? nil : tracking
+        onMsg?(message)
+    }
+
+    func render(_ model: PickerModel, after message: PickerMsg? = nil) {
+        if drag == nil && !model.showShortcuts && !rowViews.isEmpty {
+            switch message {
+            case .selectDevice, .selectDirection, .moveSelection, .clickRow(_, 1):
+                let key = model.selectedKey
+                for row in rowViews { row.selected = row.rowKey == key }
+                return
+            default: break
+            }
+        }
         let palette = Palette(appearance: model.appearance, opacity: model.panelOpacity, headless: headless)
         card.apply(palette: palette)
         appearance = NSAppearance(named: palette.dark ? .darkAqua : .aqua)
+        if case .volume(let device) = drag, !model.controlsVolume(of: device) {
+            drag = nil
+        }
+        if drag != nil && window?.isVisible == true {
+            for row in rowViews {
+                row.showDropIndicator(after: model.dropTarget?.key == row.rowKey ? model.dropTarget?.after : nil)
+            }
+            return
+        }
+        drag = nil
 
         document.subviews.forEach { $0.removeFromSuperview() }
         rowViews.removeAll()
@@ -281,7 +307,7 @@ final class PickerContentView: NSView {
                 guard let self else { return }
                 let docPt = self.document.convert(winPt, from: nil)
                 let hit = self.rowViews.first { $0.frame.contains(docPt) }?.rowKey
-                self.onMsg?(.dragPriority(source: key, target: hit, finished: finished))
+                self.sendDrag(.dragPriority(source: key, target: hit, finished: finished), finished: finished)
             }
             document.addSubview(row)
             rowViews.append(row)
@@ -405,9 +431,6 @@ final class PickerContentView: NSView {
             slider.level = ctrls.volume.value
             slider.muted = muted
             slider.frame = NSRect(x: sliderX, y: y, width: sliderW, height: 28)
-            slider.onDrag = { [weak self] val, _ in
-                self?.onMsg?(.setVolume(direction: direction, value: val))
-            }
             document.addSubview(slider)
 
             let readout: String
@@ -423,6 +446,14 @@ final class PickerContentView: NSView {
                 weight = .medium
             }
             let ro = makeLabel(readout, size: 11, weight: weight, color: palette.secondary, alignment: .right)
+            let target = model.controlledDevice(direction)
+            slider.onDrag = { [weak self, weak ro, weak slider] value, finished in
+                guard let self, let slider, slider.superview === self.document, let target else { return }
+                let silent = isOut && value < 0.005
+                slider.muted = silent
+                ro?.stringValue = silent ? "Muted" : "\(Int((value * 100).rounded()))%"
+                self.sendDrag(.setVolume(direction: direction, value: value), finished: finished, tracking: .volume(target))
+            }
             ro.frame = NSRect(x: width - readoutW, y: y + 7, width: readoutW, height: 14)
             document.addSubview(ro)
         } else {
@@ -486,17 +517,17 @@ final class PickerContentView: NSView {
         slider.frame = NSRect(x: sliderX, y: y, width: sliderW, height: 28)
         let uuid = entry.display.uuid
         let startLevel = entry.level
-        slider.onDrag = { [weak self] val, finished in
-            if finished {
-                self?.onMsg?(.display(.finish(uuid: uuid, level: val, original: startLevel, cancelled: false)))
-            } else {
-                self?.onMsg?(.display(.preview(uuid: uuid, level: val)))
-            }
-        }
         document.addSubview(slider)
 
         let text = model.showShortcuts ? "⌘[ ⌘]" : "\(Int((entry.level * 100).rounded()))%"
         let ro = makeLabel(text, size: 11, weight: .medium, color: palette.secondary, alignment: .right)
+        slider.onDrag = { [weak self, weak ro] value, finished in
+            ro?.stringValue = "\(Int((value * 100).rounded()))%"
+            let message: DisplayMsg = finished
+                ? .finish(uuid: uuid, level: value, original: startLevel, cancelled: false)
+                : .preview(uuid: uuid, level: value)
+            self?.sendDrag(.display(message), finished: finished)
+        }
         ro.frame = NSRect(x: width - readoutW, y: y + 7, width: readoutW, height: 14)
         document.addSubview(ro)
         return y + 28
@@ -586,7 +617,7 @@ final class PickerContentView: NSView {
             self?.onMsg?(.setting(.openAtLogin(!loginOn)))
         }
         if model.loginItemStatus == .requiresApproval {
-            y = addWarningActionRow(
+            y = addActionRow(
                 "Allow Patchbay in Login Items",
                 buttonTitle: "Open Login Items",
                 palette: palette,
@@ -638,7 +669,7 @@ final class PickerContentView: NSView {
         if model.priorities.hardwareKeys {
             switch model.keyAccess {
             case .needed:
-                y = addWarningActionRow(
+                y = addActionRow(
                     "Needs Accessibility access",
                     buttonTitle: "Allow in System Settings",
                     palette: palette,
@@ -680,6 +711,20 @@ final class PickerContentView: NSView {
             y: y,
             width: width
         ) { [weak self] in self?.onMsg?(.setting(.outputAlert)) }
+
+        if let updates = model.updates {
+            y = addSeparator(palette: palette, y: y + 4, width: width) + 4
+            y = addHeading("Updates", palette: palette, y: y, width: width)
+            y = addSwitchRow(
+                updates.toggleLabel, titleSize: 13, isOn: model.priorities.autoUpdate,
+                palette: palette, y: y, width: width
+            ) { [weak self] in self?.onMsg?(.setting(.automaticUpdates)) }
+            let message = updates.status.label(automatic: model.priorities.autoUpdate)
+            let colour: NSColor = if case .failed = updates.status { palette.warning } else { palette.secondary }
+            y = addActionRow(
+                message, buttonTitle: updates.status.button, colour: colour, palette: palette, y: y, width: width
+            ) { [weak self] in self?.onMsg?(.setting(.updateAction)) }
+        }
 
         y += 4
         y = addSeparator(palette: palette, y: y, width: width)
@@ -755,41 +800,47 @@ final class PickerContentView: NSView {
         slider.level = frac
         slider.isEnabled = !palette.reducedTransparency
         slider.frame = NSRect(x: sliderX, y: y, width: sliderW, height: 28)
-        slider.onDrag = { [weak self] r, finished in
-            let nextPct = lo + Int32((r * span).rounded())
-            let op = PanelOpacity.fromPercent(nextPct, dark: dark)
-            self?.onMsg?(finished ? .setting(.panelOpacity(op)) : .previewOpacity(op))
-        }
         document.addSubview(slider)
 
         let ro = makeLabel("\(pct)%", size: 11, weight: .medium, color: palette.secondary, alignment: .right)
+        slider.onDrag = { [weak self, weak ro] r, finished in
+            let nextPct = lo + Int32((r * span).rounded())
+            ro?.stringValue = "\(nextPct)%"
+            let op = PanelOpacity.fromPercent(nextPct, dark: dark)
+            self?.sendDrag(finished ? .setting(.panelOpacity(op)) : .previewOpacity(op), finished: finished)
+        }
         ro.frame = NSRect(x: width - readoutW, y: y + 7, width: readoutW, height: 14)
         document.addSubview(ro)
         return y + 28
     }
 
-    private func addWarningActionRow(
+    private func addActionRow(
         _ message: String,
-        buttonTitle: String,
+        buttonTitle: String?,
+        colour: NSColor? = nil,
         palette: Palette,
         y: CGFloat,
         width: CGFloat,
         action: @escaping () -> Void
     ) -> CGFloat {
-        let btn = HoverRowView(cornerRadius: 5)
-        btn.hoverColor = palette.hover
-        btn.pressColor = palette.press
-        btn.onPress = action
-        let bLbl = makeLabel(buttonTitle, size: 11, weight: .semibold, color: palette.label, alignment: .center)
-        let bw = bLbl.intrinsicContentSize.width + 12
-        btn.frame = NSRect(x: width - bw, y: y + 2, width: bw, height: 22)
-        bLbl.frame = NSRect(x: 0, y: 4, width: bw, height: 14)
-        btn.addSubview(bLbl)
-        document.addSubview(btn)
-
-        let wLbl = makeLabel(message, size: 11, weight: .semibold, color: palette.warning)
-        wLbl.frame = NSRect(x: 16, y: y + 6, width: btn.frame.minX - 24, height: 14)
-        document.addSubview(wLbl)
+        var end = width
+        if let buttonTitle {
+            let button = HoverRowView(cornerRadius: 5)
+            button.hoverColor = palette.hover
+            button.pressColor = palette.press
+            button.onPress = action
+            let title = makeLabel(buttonTitle, size: 11, weight: .semibold, color: palette.label, alignment: .center)
+            let buttonWidth = title.intrinsicContentSize.width + 12
+            button.frame = NSRect(x: width - buttonWidth, y: y + 2, width: buttonWidth, height: 22)
+            title.frame = NSRect(x: 0, y: 4, width: buttonWidth, height: 14)
+            button.addSubview(title)
+            document.addSubview(button)
+            end = button.frame.minX - 8
+        }
+        let label = makeLabel(message, size: 11, weight: .medium, color: colour ?? palette.warning)
+        label.frame = NSRect(x: 16, y: y + 6, width: end - 16, height: 14)
+        label.toolTip = message
+        document.addSubview(label)
         return y + 26
     }
 

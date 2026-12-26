@@ -11,6 +11,8 @@ public enum RowState: Equatable, Sendable {
 }
 
 public enum SettingMsg: Equatable, Sendable {
+    case automaticUpdates
+    case updateAction
     case openAtLogin(Bool)
     case automatic
     case compactRows
@@ -34,6 +36,7 @@ public enum DisplayMsg: Equatable, Sendable {
 }
 
 public enum PickerAction: Equatable, Sendable {
+    case update(UpdateEffect)
     case savePriorities
     case selectDefault(Device)
     case setVolume(device: Device, value: Float)
@@ -87,6 +90,7 @@ public struct PickerModel: Sendable {
     public static let fixtureSony = "08-00-27-10-20-30"
 
     public var version: String = "Version 1.0.0"
+    public var updates: UpdateState?
     public var devices: [Device] = []
     public var selected: Int = 0
     public var dropTarget: (key: String, after: Bool)?
@@ -104,7 +108,6 @@ public struct PickerModel: Sendable {
     public var maxHeight: CGFloat?
     public var lidClosed = false
     public var displays = DisplayPanel()
-    public var paired: [BluetoothDevice] = []
     public var bluetooth = BtConnections()
     public var settingsOpen = false
     public var visibilityOpen = false
@@ -154,6 +157,7 @@ public struct PickerModel: Sendable {
         model.priorities.audioOpen = false
         model.priorities.displaysOpen = false
         model.settingsOpen = true
+        model.updates = UpdateState(downloadOnly: false)
         model.visibilityOpen = true
         model.shortcutsOpen = true
         return model
@@ -221,6 +225,10 @@ public struct PickerModel: Sendable {
 
     public func controlledDevice(_ direction: Direction) -> Device? {
         devices.first { $0.available && $0.direction == direction && $0.active }
+    }
+
+    package func controlsVolume(of device: Device) -> Bool {
+        controls(device.direction).volume.isAvailable && controlledDevice(device.direction)?.endpoint == device.endpoint
     }
 
     public var inUseStereoHFPOutput: Device? {
@@ -309,8 +317,14 @@ public struct PickerModel: Sendable {
     }
 
     @discardableResult
-    public mutating func applyDevices(_ incoming: [Device]) -> Bool {
+    public mutating func applyAudio(
+        _ incoming: [Device], paired: [BluetoothDevice], lidClosed: Bool, input: Controls, output: Controls
+    ) -> Bool {
         let prevKey = selectedKey
+        let controlsChanged = inputControls != input || outputControls != output || self.lidClosed != lidClosed
+        self.lidClosed = lidClosed
+        inputControls = input
+        outputControls = output
         let btChanged = bluetooth.observe(incoming)
         if priorities.rememberBluetooth(incoming) {
             pendingActions.append(.savePriorities)
@@ -323,7 +337,7 @@ public struct PickerModel: Sendable {
         applyPriorities()
         reselect(prevKey)
         queueTray()
-        return changed || btChanged
+        return changed || btChanged || controlsChanged
     }
 
     public func priorityTarget(_ direction: Direction) -> Device? {
@@ -386,6 +400,7 @@ public struct PickerModel: Sendable {
         dropTarget = nil
         bluetooth.clearFailures()
         pendingActions.append(.dismissWindow)
+        installReadyUpdate()
     }
 
     public mutating func movePriority(from: Int, to: Int) {
@@ -490,6 +505,10 @@ public struct PickerModel: Sendable {
             previewOpacity = op
         case .setting(let setting):
             switch setting {
+            case .automaticUpdates:
+                toggleAutomaticUpdates()
+            case .updateAction:
+                performUpdateAction()
             case .openAtLogin(let on):
                 if loginItemStatus == .requiresApproval && on {
                     pendingActions.append(.openLoginItems)

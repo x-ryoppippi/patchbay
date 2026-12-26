@@ -1,6 +1,8 @@
 #!/usr/bin/env nix
 #! nix shell --inputs-from ../.. nixpkgs#nushell --command nu --no-config-file
 
+use ./fixture.nu install-command
+
 def assert [condition: bool, message: string] {
     if not $condition { error make {msg: $message} }
 }
@@ -11,9 +13,9 @@ let failure = try {
     let bin = $root | path join bin
     mkdir $bin
     ln --symbolic $nu.current-exe ($bin | path join nix)
-    let gh = $bin | path join gh
-    cp scripts/tests/fixtures/e2e-gh.nu $gh
-    ^chmod +x $gh
+    install-command scripts/tests/fixtures/e2e-gh.nu ($bin | path join gh)
+    mkdir ($root | path join scripts)
+    install-command scripts/e2e-assets.nu ($root | path join scripts e2e-assets.nu)
     let fixtures = $root | path join fixtures
     mkdir $fixtures
     0x[89 50 4E 47 0D 0A 1A 0A] | save ($fixtures | path join frame.png)
@@ -45,6 +47,15 @@ let failure = try {
             failed: false
             existing: false
             stale: false
+        }
+        {
+            name: picker-failure
+            event: pull_request
+            token: false
+            failed: false
+            existing: false
+            stale: false
+            result: failure
         }
         {
             name: upload-failure
@@ -166,7 +177,11 @@ let failure = try {
             HEAD_BRANCH: feature
             SOURCE_REPO: (if ($case.fork? | default false) { 'contributor/fork' } else { 'owner/repo' })
             RUNNER_TEMP: $work
-        } { ^bash --noprofile --norc $report | complete }
+            GH_PICKER_RESULT: ($case.result? | default 'success')
+        } {
+            cd $root
+            ^bash --noprofile --norc $report | complete
+        }
         if $run.exit_code != 0 { print --stderr $run.stderr }
         assert ($run.exit_code == 0) $'reporting failed: ($case.name)'
         let commands = open --raw $calls
@@ -180,7 +195,8 @@ let failure = try {
         } else {
             let body = open --raw $posted
             assert ($body | str starts-with '<!-- patchbay-e2e -->') 'report marker must survive'
-            assert ($body | str contains 'E2E passed on 1234567') 'report must preserve the tested commit and result'
+            let heading = if $case.result? == 'failure' { 'E2E failure on 1234567' } else { 'E2E passed on 1234567' }
+            assert ($body | str contains $heading) 'report must preserve the tested commit and result'
             assert (
                 $body
                 | str contains '[Log and detailed evidence](https://github.com/owner/repo/actions/runs/42/artifacts/12)'

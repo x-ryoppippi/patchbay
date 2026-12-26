@@ -18,26 +18,25 @@ just ci-check
 just ci-build
 ```
 
-Blacksmith also runs Hestia cache GC daily with a manual dry-run option.
-
 ## What CI runs
 
 Every workflow step that builds, tests or formats calls a `just` recipe, so the same command runs locally from the development shell. A workflow passes only what belongs to its runner, such as `$RUNNER_TEMP` paths and the commit; the rest lives in the justfile. Jobs run recipes with the flake’s pinned `just`, `nix run --inputs-from . nixpkgs#just -- <recipe>`. The recipes use the default shell and invoke executable Nushell scripts. Each script’s Nix shebang supplies its pinned interpreter. From the repository root, run a script directly with `./scripts/nightly.nu --help`, or use `nu scripts/nightly.nu --help` in the development shell.
 
-| Workflow and job | Recipes                                                                                                                                               |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CI `check`       | `just ci-check`: the quick flake checks                                                                                                               |
-| CI `build`       | `just ci-build` (Swift tests, the app bundle and fixture rendering), `just bundle-archive <out>`, `just size-measure`, `just size-report <size.json>` |
-| CI `e2e-tests`   | `just e2e <Patchbay.app> --record`                                                                                                                    |
-| PR title         | `just pr-title-check <title>`                                                                                                                         |
-| Nightly          | `just nightly-check <repo> <head>`                                                                                                                    |
-| autofix.ci       | `just formatter`, `just fmt`                                                                                                                          |
+| Workflow and job | Recipes                                                                                                                                                              |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CI `check`       | `just ci-check`: the quick flake checks                                                                                                                              |
+| CI `build`       | `just ci-build` (Swift tests, app bundle and fixture rendering), `just bundle-archive <out>`, `just e2e result`, `just size-measure`, `just size-report <size.json>` |
+| PR title         | `just pr-title-check <title>`                                                                                                                                        |
+| Nightly          | `just nightly-check <repo> <head>`                                                                                                                                   |
+| autofix.ci       | `just formatter`, `just fmt`                                                                                                                                         |
 
 `ci-check`, `ci-build` and `formatter` build for the current system, `nix eval --impure --raw --expr builtins.currentSystem`; `just system=<system> ci-check` picks another. What stays inline in a workflow is GitHub’s own plumbing: the signing keychain, publishing releases and the comment workflows.
 
 ## Branch rules
 
-`main`’s ruleset lives in `.github/rulesets/main.json`, the body GitHub’s [rulesets API](https://docs.github.com/en/rest/repos/rules) takes. It requires the CI `check` and `e2e` jobs and the PR title workflow’s `pr-title` job from GitHub Actions, and nobody can bypass it. Pull requests merge through a merge queue: auto-merge, or **Merge when ready**, adds a pull request once all three pass on it, and the queue squash-merges it only after `check` and `e2e` pass again on the pull request merged onto the latest `main`, together with any queued ahead of it. Every pull request reports each of them: `check` and `pr-title` always run, and `e2e` is skipped when only prose changed, which GitHub counts as passing. In the queue, `pr-title` is skipped, since it judges the pull request rather than the merged code, and `e2e` follows the same path filter over the queued changes. To run every job anyway, add the `ci:full` label and push or use **Re-run all jobs** on the CI run (re-running only failed jobs keeps the old `changes` result); the `changes` job reads the label when it runs. A required check that never reports blocks the merge, so gate a job behind a path filter the way `e2e` is, not with `paths-ignore`.
+The ruleset in `.github/rulesets/main.json` requires `check` and `pr-title`. Both use Linux runners. The squash merge queue reruns `check` on the proposed merge and skips the title check. The macOS 26 `build` job runs Swift tests, builds the app once and uses it for documentation images, the downloadable archive and the AppKit tests. A failed picker scenario fails `build`. The merge queue does not wait for this job, so check its result before releasing.
+
+On pull requests and queued merges, `changes` skips the macOS build for documentation-only edits. To force the build on a pull request, add `ci:full` and push or use **Re-run all jobs**. The merge queue checks the combined diff and ignores pull request labels. Pushes to `main` and manual runs start the build directly.
 
 ## Architecture
 
@@ -54,6 +53,8 @@ A normal launch checks for a running instance using a Unix socket under the bund
 ## Picker tests
 
 Run `./scripts/swift.nu test --filter PickerModelTests` for the picker state machine. Use `PickerModel.preview()` and its scene variants to exercise behaviour without querying or changing live devices.
+
+The Swift wrapper uses `.build/tests` for `test` and `build --build-tests`. This keeps test module maps separate from the release build when switching between the two. An explicit `--scratch-path` or `--package-path` takes precedence.
 
 ### Documentation images
 
@@ -72,25 +73,17 @@ CI renders into a separate directory and checks the committed files independentl
 
 ### Native E2E
 
-Native E2E drives the packaged nightly bundle with `agent-desktop` and `--e2e-window`. `run-suite` in `scripts/e2e/driver.nu` prints agent-desktop's version and status, checks the Accessibility and Screen Recording grants, starts the bundle's executable directly and keeps its output in `target/e2e/patchbay.log`, then stops it when the scenarios finish. This mode opens one fixture picker with no menu bar item or hardware watchers. Grant Accessibility and Screen Recording access on the test Mac. Close any running Patchbay copy before running the native test.
+Run `just e2e result` after `just build`. CI does this on the same macOS runner that produced the bundle. The runner script checks the bundle ID, executable and fixture protocol before launching the app with `--e2e-window`. This mode exits before normal startup, so it never contacts a running copy, reads user preferences, starts hardware watchers or installs updates.
 
-```nu
-nix shell --inputs-from . llm-agents#agent-desktop nixpkgs#ffmpeg nixpkgs#coreutils --command just e2e result --record
-```
+`NativePickerSuite.swift` sends mouse and keyboard events to the AppKit picker off screen and invokes native menu items. It exercises priority drags, output selection, Bluetooth, volume and display controls, shortcuts, Settings and the update actions. Devices, permissions, connectivity and update responses are fixtures. The suite needs a macOS graphical session and requires no Accessibility or Screen Recording access. Hardware and signed update checks are separate.
 
-Add native scenarios in `scripts/e2e` and call them from `scripts/e2e.nu`. Match accessible properties for assertions and use a clickable reference only when sending an action.
+Each run captures its own screenshots. `scripts/e2e-state.nu` checks the expected images and the version label from the bundle. The runner saves the images and `patchbay.log` under `target/e2e` by default, including any evidence collected before a failure. Use `--out <directory>` to keep runs separate.
 
-`--record` captures the first 75 seconds of the real interaction with the runner's existing Screen Recording grant; it does not request or change permissions. It waits for the FFmpeg AVFoundation capture to encode its first frame before driving the picker, captures the screen without audio, and checks that the H.264 MP4 has at least 600 frames, lasts at least 40 seconds and covers the whole scenario before attaching it as `picker-flow.mp4`. `recording/metadata.json` keeps what ffprobe reported. A process deadline bounds capture failures; logs and rejected footage remain in the full artefact, including after a scenario failure. Local runs record only when explicitly given `--record`; use a disposable machine.
-
-The audio fixture uses F8 to deliver a simulated external default-route change and F9 to toggle the lid state. F10 toggles a simulated Command press, because agent-desktop sends only F1 to F12 and F11 is reserved for Show Desktop. The headless shortcut fixture checks the reveal delay and release with both Rune modifier events and the simulated keys.
-
-F3 and F4 simulate brightness down and up. F5 and F6 simulate volume down and up. F7 simulates mute. The **Allow in System Settings** button simulates the Accessibility grant in the fixture picker.
-
-Fixture resolution changes go through the picker UI, so they need no function key. Offscreen checks, native E2E and documentation screenshots use the same fixture modes.
+Use `--record` only on a disposable Mac with FFmpeg, GNU coreutils and Screen Recording permission. This makes the fixture visible and records the entire screen without audio. The script waits for the first frame and checks the recording covers the scenario. It saves the validated movie at `<out>/picker-flow.mp4` and the metadata at `<out>/recording/metadata.json`.
 
 ### Native E2E evidence
 
-CI collects screenshots and any MP4, MOV or WebM recordings in `e2e-media`, with logs and detailed replies in `e2e`. The E2E comment workflow (`e2e-comment.yml`) uses the same body for pull request comments and commit comments: images render inline and recordings use GitHub's video player.
+CI uploads screenshots in `e2e-media` and the full run with its log in `e2e`. The report reads the result of the **Native picker E2E** step in `build`. The E2E comment workflow (`e2e-comment.yml`) uses the same body for pull request comments and commit comments: images render inline and recordings use GitHub's video player.
 
 Automatic attachment uploads need the optional repository secret `E2E_ASSET_TOKEN`, containing an accepted GitHub OAuth or personal access token with write access to the repository. The ordinary `GITHUB_TOKEN` can post the comment but cannot upload user attachments. Without it, or if the upload fails, the comment keeps the media download and logs. Inline uploads are limited to runs whose source repository is this repository; fork pull requests keep the download link rather than publishing contributor-controlled files under the upload account.
 
@@ -131,7 +124,7 @@ just build
 
 ## Verifying before a pull request
 
-Attach screenshots to a pull request that changes what the app shows. CI's native E2E records the picker for every pull request that changes the app. To see a change running on a real Mac, run it on a [Testbox](#remote-development-with-testbox) with the [verify-on-testbox skill](../.agents/skills/verify-on-testbox/SKILL.md); a recording is optional.
+Attach screenshots to a pull request that changes what the app shows. The macOS build captures screenshots on pull requests that change the app. To see a change running on a real Mac, run it on a [Testbox](#remote-development-with-testbox) with the [verify-on-testbox skill](../.agents/skills/verify-on-testbox/SKILL.md); a recording is optional.
 
 E2E is the evidence that counts. Extend it first, and add a unit test only for what E2E can't reach or pin down, never to repeat what it already shows.
 
@@ -159,7 +152,7 @@ The CLI finds the repository from `origin`, which must name `x-ryoppippi/patchba
 
 Use `./scripts/swift.nu` for iteration. SwiftPM reuses `.build/` between runs. Stage new Nix inputs explicitly before building from a flake.
 
-The box holds its own configuration and build outputs. Run `nix run --inputs-from . nixpkgs#just -- e2e result --record` through `run-shell`. The workflow installs agent-desktop and ffmpeg, and the recipe checks the grants first and stops if one is missing.
+The box holds its own configuration and build outputs. Run `nix run --inputs-from . nixpkgs#just -- e2e result --record` through `run-shell`. The workflow installs FFmpeg and GNU coreutils. Check Screen Recording access on the box before starting.
 
 Stop a box when finished; the idle timeout is a fallback and the workflow has a four-hour limit.
 
@@ -167,7 +160,7 @@ Stop a box when finished; the idle timeout is a fallback and the workflow has a 
 
 `just bundle-archive` copies the Swift app into a portable tarball. `just package` produces a local ad-hoc-signed ZIP and DMG under `dist`. See [Releasing](releasing.md) for the signed nightly and stable workflows.
 
-The `bundle-inputs` Nix package supplies m1ddc, its licence and both icons. The build checks the executable and helper for Nix store linkage before signing the bundle.
+The `bundle-inputs` Nix package supplies m1ddc, its licence and both icons. The app includes only the icon for its channel. The build checks the executable and helper for Nix store linkage before signing the bundle.
 
 ## Formatting
 
@@ -175,7 +168,7 @@ The `bundle-inputs` Nix package supplies m1ddc, its licence and both icons. The 
 
 Entering the development shell sets up Git hooks (`nix/repo-hooks.nix`, run by [hk](https://hk.jdx.dev)): treefmt and `gitleaks protect` on each commit, the Conventional Commit title check on each commit message, and `treefmt --fail-on-change` and `gitleaks detect` on each push. What treefmt fixes on commit goes into that commit. The hooks are config-based hooks, which need Git 2.54 or later; older Git skips them without a warning. Every worktree of the clone runs the hooks of the branch it has checked out, and refuses commits until its development shell has started once. Never skip them with `HK=0` or `--no-verify`; if a commit reports that the worktree has no hooks set up, enter its development shell.
 
-On every pull request, the `autofix.ci` workflow runs `nix fmt`, and autofix.ci commits the fixes, so unformatted files come back formatted instead of failing CI. autofix.ci accepts fixes only from a workflow with that exact name. The flake targets only aarch64-darwin, but it exports the same treefmt configuration as `formatter.x86_64-linux`, so the workflow runs on a cheap Linux runner. The `treefmt` check in CI still fails where autofix.ci can't commit, such as a pull request from a fork that hasn't installed the app, and on what the formatters report but can't fix, such as a typo, a [comment](#comments), an actionlint error or a zizmor finding. The workflow also runs on every push to `main`, without formatting or committing anything, because Blacksmith saves the job's Nix store only from `main`; without it, every pull request would download the formatter and Nushell again.
+`autofix.ci` runs `nix fmt` on pull requests and commits any fixes. The required `treefmt` check also reports errors the formatters cannot fix, including spelling, [comments](#comments), Actionlint and Zizmor findings. Both use the same `x86_64-linux` formatter. Local development uses `aarch64-darwin` with the same rules.
 
 ## Comments
 

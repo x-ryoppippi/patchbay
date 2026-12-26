@@ -2,25 +2,23 @@
 #! nix shell --inputs-from ../.. nixpkgs#nushell --command nu --no-config-file
 
 use std/assert
-use ../e2e-state.nu [has-match has-text]
+use ../e2e-state.nu [CAPTURES check-bundle check-evidence]
 
-def main [] {
-    let static_text = {
-        ok: true
-        data: {
-            match: {name: null, value: 'Nightly a1b2c3d', ref_id: null}
-        }
-    }
-    let named_text = {
-        ok: true
-        data: {
-            match: {name: 'Nightly a1b2c3d', ref_id: null}
-        }
-    }
-    assert (has-match $static_text)
-    assert (has-text $static_text 'Nightly a1b2c3d')
-    assert (has-text $named_text 'Nightly a1b2c3d')
-    assert (not (has-text $static_text 'Nightly d4e5f6a'))
-    assert (not (has-match {ok: true, data: {match: null}}))
-    assert (not (has-text {ok: false} 'Nightly a1b2c3d'))
+let identifier = 'com.ryoppippi.patchbay'
+check-bundle $identifier patchbay '1'
+assert error { check-bundle 'other.app' patchbay '1' }
+assert error { check-bundle $identifier other '1' }
+assert error { check-bundle $identifier patchbay '0' }
+let directory = mktemp --directory
+assert error { check-evidence $directory 1.1.2 'Version 1.1.2' }
+let image = open --raw docs/images/activity-dark.png
+for name in $CAPTURES {
+    $image | save ($directory | path join $'($name).png')
 }
+check-evidence $directory 1.1.2 'Version 1.1.2'
+check-evidence $directory '1.1.2-nightly.123+abc123' 'Nightly abc123'
+assert error { check-evidence $directory 1.1.2 'Version 1.1.20' }
+assert error { check-evidence $directory '1.1.2-nightly.123+abcdef' 'Nightly abc123' }
+$image | bytes at 0..-2 | save --force ($directory | path join settings-version.png)
+assert error { check-evidence $directory 1.1.2 'Version 1.1.2' }
+rm --recursive $directory

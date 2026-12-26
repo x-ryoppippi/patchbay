@@ -61,6 +61,16 @@ public struct Device: Equatable, Hashable, Sendable {
         self.builtIn = builtIn
         self.supportsStereoHFP = supportsStereoHFP
     }
+
+    package struct Endpoint: Hashable, Sendable {
+        let id: UInt32
+        let uid: String
+        let direction: Direction
+    }
+
+    package var endpoint: Endpoint {
+        Endpoint(id: id, uid: uid, direction: direction)
+    }
 }
 
 public struct ActiveRoute: Equatable, Hashable, Sendable {

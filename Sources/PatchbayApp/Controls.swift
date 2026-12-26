@@ -78,7 +78,7 @@ final class PatchbaySlider: NSControl {
     var muted: Bool = false { didSet { needsDisplay = true } }
     var palette: Palette
     var onDrag: ((Float, Bool) -> Void)?
-    private var dragOriginal: Float = 0
+    private var dragging = false
 
     init(palette: Palette) {
         self.palette = palette
@@ -138,21 +138,22 @@ final class PatchbaySlider: NSControl {
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
-        dragOriginal = level ?? 0
+        dragging = true
         let val = valueFor(event: event)
         level = val
         onDrag?(val, false)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard isEnabled else { return }
+        guard isEnabled, dragging else { return }
         let val = valueFor(event: event)
         level = val
         onDrag?(val, false)
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard isEnabled else { return }
+        guard isEnabled, dragging else { return }
+        dragging = false
         let val = valueFor(event: event)
         level = val
         onDrag?(val, true)
@@ -265,14 +266,22 @@ final class DeviceRowView: NSView {
     var onClick: ((Int) -> Void)?
     var onContextMenu: (() -> NSMenu?)?
     var onDragEvent: ((NSPoint, Bool, Bool) -> Void)?
-    private var normalColor: NSColor
-    private var hoverColor: NSColor
-    private var pressColor: NSColor
+    private let palette: Palette
+    private let rankField: NSTextField
+    private let nameField: NSTextField
+    private let lidBlocked: Bool
+    private var normalColor: NSColor { selected ? palette.selected : .clear }
+    private var hoverColor: NSColor { selected ? palette.selected : palette.hover }
+    var selected: Bool {
+        didSet {
+            if selected != oldValue { updateSelection() }
+        }
+    }
     private var hovered = false
     private var dragging = false
     private var mouseDownPoint: NSPoint = .zero
     private var tracking: NSTrackingArea?
-    private let dropIndicator = NSView()
+    private var dropIndicator: NSView?
 
     override var isFlipped: Bool { true }
 
@@ -289,27 +298,22 @@ final class DeviceRowView: NSView {
     ) {
         self.rowKey = deviceKey(device)
         self.direction = device.direction
-        self.normalColor = selected ? palette.selected : .clear
-        self.hoverColor = selected ? palette.selected : palette.hover
-        self.pressColor = palette.press
+        self.palette = palette
+        self.selected = selected
+        self.lidBlocked = state == .lidClosed && !device.active
+        self.rankField = makeLabel("\(rank)", size: 11, weight: .medium, color: palette.tertiary, alignment: .right)
+        self.nameField = makeLabel(
+            device.name,
+            size: 11.5,
+            weight: device.active ? .semibold : .regular,
+            color: device.available ? palette.label : palette.secondary
+        )
         let h: CGFloat = compact ? 24 : 28
         super.init(frame: NSRect(x: 0, y: 0, width: PickerModel.panelWidth - 16, height: h))
         wantsLayer = true
         layer?.cornerRadius = 8
         layer?.cornerCurve = .continuous
-        layer?.backgroundColor = normalColor.cgColor
-        if selected && palette.increasedContrast {
-            layer?.borderWidth = 1
-            layer?.borderColor = palette.label.withAlphaComponent(0.35).cgColor
-        }
-
-        let rankField = makeLabel(
-            "\(rank)",
-            size: 11,
-            weight: .medium,
-            color: selected ? palette.secondary : palette.tertiary,
-            alignment: .right
-        )
+        updateSelection()
         rankField.frame = NSRect(x: 8, y: (h - 14) * 0.5, width: 14, height: 14)
         addSubview(rankField)
 
@@ -407,28 +411,37 @@ final class DeviceRowView: NSView {
             nameRight = field.frame.minX - 6
         }
 
-        let nameColor: NSColor
-        switch state {
-        case .lidClosed where !selected && !device.active: nameColor = palette.tertiary
-        case .lidClosed where !device.active: nameColor = palette.secondary
-        default: nameColor = device.available ? palette.label : palette.secondary
-        }
-        let nameField = makeLabel(
-            device.name,
-            size: 11.5,
-            weight: device.active ? .semibold : .regular,
-            color: nameColor
-        )
         nameField.frame = NSRect(x: 58, y: (h - 15) * 0.5, width: max(nameRight - 58, 40), height: 15)
         addSubview(nameField)
 
-        if let dropAfter {
-            dropIndicator.wantsLayer = true
-            dropIndicator.layer?.backgroundColor = palette.label.withAlphaComponent(0.7).cgColor
-            dropIndicator.layer?.cornerRadius = 1
-            dropIndicator.frame = NSRect(x: 58, y: dropAfter ? h - 2 : 0, width: totalW - 66, height: 2)
-            addSubview(dropIndicator)
+        showDropIndicator(after: dropAfter)
+    }
+
+    private func updateSelection() {
+        layer?.backgroundColor = (hovered ? hoverColor : normalColor).cgColor
+        if palette.increasedContrast {
+            layer?.borderWidth = selected ? 1 : 0
+            layer?.borderColor = palette.label.withAlphaComponent(0.35).cgColor
         }
+        rankField.textColor = selected ? palette.secondary : palette.tertiary
+        if lidBlocked { nameField.textColor = selected ? palette.secondary : palette.tertiary }
+    }
+
+    func showDropIndicator(after: Bool?) {
+        guard let after else {
+            dropIndicator?.removeFromSuperview()
+            dropIndicator = nil
+            return
+        }
+        if dropIndicator == nil {
+            let line = NSView()
+            line.wantsLayer = true
+            line.layer?.backgroundColor = palette.label.withAlphaComponent(0.7).cgColor
+            line.layer?.cornerRadius = 1
+            addSubview(line)
+            dropIndicator = line
+        }
+        dropIndicator?.frame = NSRect(x: 58, y: after ? bounds.height - 2 : 0, width: bounds.width - 66, height: 2)
     }
 
     @available(*, unavailable)
@@ -460,10 +473,7 @@ final class DeviceRowView: NSView {
     override func mouseDown(with event: NSEvent) {
         mouseDownPoint = event.locationInWindow
         dragging = false
-        layer?.backgroundColor = pressColor.cgColor
-        if event.clickCount >= 2 {
-            onClick?(event.clickCount)
-        }
+        layer?.backgroundColor = palette.press.cgColor
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -481,8 +491,8 @@ final class DeviceRowView: NSView {
             onDragEvent?(event.locationInWindow, true, false)
             return
         }
-        if event.clickCount == 1 && bounds.contains(convert(event.locationInWindow, from: nil)) {
-            onClick?(1)
+        if bounds.contains(convert(event.locationInWindow, from: nil)) {
+            onClick?(event.clickCount)
         }
     }
 
