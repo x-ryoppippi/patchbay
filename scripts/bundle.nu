@@ -1,3 +1,7 @@
+export def bundle-inputs []: nothing -> string {
+    ^nix build --no-link --print-out-paths .#bundle-inputs | str trim
+}
+
 export def zip-bundle [bundle: path, zip: path] {
     ^/usr/bin/ditto -c -k --keepParent $bundle $zip
 }

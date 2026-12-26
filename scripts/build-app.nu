@@ -1,11 +1,12 @@
 #!/usr/bin/env nix
 #! nix shell --inputs-from .. nixpkgs#nushell --command nu --no-config-file
 
+use ./bundle.nu bundle-inputs
 use ./swift.nu run-swift
 
 def main [out: path = "result"] {
     run-swift build -c release
-    let inputs = ^nix build --no-link --print-out-paths .#bundle-inputs | str trim
+    let inputs = bundle-inputs
     let contents = $out | path join Contents
     let executable = $contents | path join MacOS patchbay
     let helper_path = $contents | path join Helpers m1ddc
@@ -16,7 +17,7 @@ def main [out: path = "result"] {
     ^install -m 755 .build/release/patchbay $executable
     ^/usr/bin/strip -x $executable
     ^install -m 755 ($inputs | path join m1ddc) $helper_path
-    for name in [m1ddc-LICENSE patchbay.icns patchbay-nightly.icns] {
+    for name in [m1ddc-LICENSE patchbay.icns] {
         ^install -m 644 ($inputs | path join $name) ($resources | path join $name)
     }
     let licence = open --raw ($resources | path join m1ddc-LICENSE)

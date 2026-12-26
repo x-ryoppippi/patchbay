@@ -1,5 +1,5 @@
 use std/assert
-use ../package-app.nu check-output
+use ../package-app.nu [check-output select-icon]
 
 check-output result dist
 check-output result result-nightly
@@ -16,4 +16,15 @@ mkdir $bundle
 ^ln -s $bundle $alias_path
 check-output $bundle ($tmp | path join unrelated)
 assert error { check-output $bundle ($alias_path | path join new dist) }
+for channel in [stable nightly] {
+    let resources = $bundle | path join $channel
+    mkdir $resources
+    'stable' | save ($resources | path join patchbay.icns)
+    'nightly' | save ($resources | path join patchbay-nightly.icns)
+    let icon = select-icon $resources $channel
+    let expected = if $channel == nightly { 'patchbay-nightly' } else { 'patchbay' }
+    assert equal $icon $expected
+    assert equal (ls $resources | length) 1
+    assert equal (open --raw ($resources | path join $"($icon).icns")) $channel
+}
 rm --recursive $tmp

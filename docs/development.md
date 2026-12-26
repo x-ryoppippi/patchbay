@@ -160,7 +160,7 @@ Stop a box when finished; the idle timeout is a fallback and the workflow has a 
 
 `just bundle-archive` copies the Swift app into a portable tarball. `just package` produces a local ad-hoc-signed ZIP and DMG under `dist`. See [Releasing](releasing.md) for the signed nightly and stable workflows.
 
-The `bundle-inputs` Nix package supplies m1ddc, its licence and both icons. The build checks the executable and helper for Nix store linkage before signing the bundle.
+The `bundle-inputs` Nix package supplies m1ddc, its licence and both icons. The app includes only the icon for its channel. The build checks the executable and helper for Nix store linkage before signing the bundle.
 
 ## Formatting
 
