@@ -36,7 +36,7 @@ Every workflow step that builds, tests or formats calls a `just` recipe, so the 
 
 The ruleset in `.github/rulesets/main.json` requires `check` and `pr-title`. Both use Linux runners. The squash merge queue reruns `check` on the proposed merge and skips the title check. The macOS 26 `build` job runs Swift tests, builds the app once and uses it for documentation images, the downloadable archive and the AppKit tests. A failed picker scenario fails `build`. The merge queue does not wait for this job, so check its result before releasing.
 
-On pull requests and queued merges, `changes` skips the macOS build for documentation-only edits. Add `ci:full` and push or use **Re-run all jobs** to repeat the path filter. Pushes to `main` and manual runs start the build directly.
+On pull requests and queued merges, `changes` skips the macOS build for documentation-only edits. To force the build on a pull request, add `ci:full` and push or use **Re-run all jobs**. The merge queue checks the combined diff and ignores pull request labels. Pushes to `main` and manual runs start the build directly.
 
 ## Architecture
 
@@ -79,7 +79,7 @@ Run `just e2e result` after `just build`. CI does this on the same macOS runner 
 
 Each run captures its own screenshots. `scripts/e2e-state.nu` checks the expected images and the version label from the bundle. The runner saves the images and `patchbay.log` under `target/e2e` by default, including any evidence collected before a failure. Use `--out <directory>` to keep runs separate.
 
-Use `--record` only on a disposable Mac with FFmpeg, GNU coreutils and Screen Recording permission. This makes the fixture visible and records the entire screen without audio. The script waits for the first frame, checks the recording covers the scenario and saves `picker-flow.mp4` with metadata under `recording/`.
+Use `--record` only on a disposable Mac with FFmpeg, GNU coreutils and Screen Recording permission. This makes the fixture visible and records the entire screen without audio. The script waits for the first frame and checks the recording covers the scenario. It saves the validated movie at `<out>/picker-flow.mp4` and the metadata at `<out>/recording/metadata.json`.
 
 ### Native E2E evidence
 

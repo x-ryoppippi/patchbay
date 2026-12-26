@@ -64,7 +64,9 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/setup-nix-cache
-      - run: nix run --inputs-from . nixpkgs#just -- ci-build bundle-archive "$RUNNER_TEMP/Patchbay.app.tar.gz"
+      - name: Build and archive Patchbay
+        id: bundle
+        run: nix run --inputs-from . nixpkgs#just -- ci-build bundle-archive "$RUNNER_TEMP/Patchbay.app.tar.gz"
       - name: Native picker E2E
         id: picker
         timeout-minutes: 5
@@ -72,7 +74,9 @@ jobs:
       - name: Upload native picker evidence
         if: ${{ !cancelled() && (steps.picker.outcome == 'success' || steps.picker.outcome == 'failure') }}
         uses: ./.github/actions/e2e
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload Patchbay.app
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Patchbay.app
           path: ${{ runner.temp }}/Patchbay.app.tar.gz
