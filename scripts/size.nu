@@ -155,7 +155,7 @@ export def render [measured: record, baseline, context: record]: nothing -> stri
         $"($MARKER)\n($heading)"
         $against
         $"($header)\n($rows | str join "\n")"
-        $":warning: marks growth over ($NOTABLE_PERCENT)% or ($NOTABLE_BYTES / 1024 | into int) KiB. Size is informational: it never fails CI. Measured from the `nix build .#app` bundle CI builds, the release profile \(fat LTO, one codegen unit, stripped\) that releases sign; they add a Developer ID signature and a notarization ticket.($run)"
+        $":warning: marks growth over ($NOTABLE_PERCENT)% or ($NOTABLE_BYTES / 1024 | into int) KiB. Size is informational: it never fails CI. Measured from the stripped Swift release build before Developer ID signing and notarisation.($run)"
     ]
     | str join "\n\n"
     | $"($in)\n"

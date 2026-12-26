@@ -28,7 +28,8 @@ def main [
     }
 
     let built = if $app != null { $app } else {
-        ^nix build .#app --no-link --print-out-paths | str trim
+        ^./scripts/build-app.nu result
+        "result"
     }
     rm --recursive --force $out
     mkdir $out
@@ -44,8 +45,9 @@ def main [
         ^/usr/bin/plutil -replace CFBundleIconFile -string patchbay-nightly $plist
     }
 
-    ^/usr/bin/codesign --force --options runtime --timestamp --sign $identity ($bundle | path join Contents/Helpers/m1ddc)
-    ^/usr/bin/codesign --force --options runtime --timestamp --entitlements packaging/Entitlements.plist --sign $identity $bundle
+    let timestamp = if $identity == "-" { [] } else { [--timestamp] }
+    ^/usr/bin/codesign --force --options runtime ...$timestamp --sign $identity ($bundle | path join Contents/Helpers/m1ddc)
+    ^/usr/bin/codesign --force --options runtime ...$timestamp --entitlements packaging/Entitlements.plist --sign $identity $bundle
     ^/usr/bin/codesign --verify --deep --strict --verbose=2 $bundle
 
     let zip = $out | path join Patchbay-macos-arm64.zip
@@ -61,7 +63,7 @@ def main [
 
     let dmg = $out | path join Patchbay-macos-arm64.dmg
     ^nix shell --inputs-from $root nixpkgs#python3Packages.dmgbuild --command dmgbuild -s packaging/dmg/settings.py -D $"app=($bundle)" -D $"background=(dmg-background)" Patchbay $dmg
-    ^/usr/bin/codesign --force --timestamp --sign $identity $dmg
+    ^/usr/bin/codesign --force ...$timestamp --sign $identity $dmg
     if $key != null {
         notarize $dmg $key
         ^/usr/bin/xcrun stapler staple $dmg
