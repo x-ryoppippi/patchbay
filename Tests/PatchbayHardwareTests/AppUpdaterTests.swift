@@ -1,0 +1,123 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import PatchbayCore
+@testable import PatchbayHardware
+
+@Suite("Update staging and installation")
+struct AppUpdaterTests {
+    private let files = FileManager.default
+
+    private struct Fixture {
+        let target: URL
+        let archive: Data
+        let metadata: Data
+        let updater: AppUpdater
+        let feed: UpdateFeed
+    }
+
+    private func fixture(
+        build: UInt64 = 41, channel: UpdateChannel = .stable, translocated: Bool = false,
+        signedBuild: String = "42", signedID: String = PatchbayConstants.bundleID,
+        test: (Fixture) throws -> Void
+    ) throws {
+        let root = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        let target = root.appendingPathComponent(translocated ? "AppTranslocation/Patchbay.app" : "Installed/Patchbay.app")
+        let bundle = root.appendingPathComponent("Patchbay.app")
+        try files.createDirectory(at: target.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: target.appendingPathComponent("Contents/MacOS/patchbay"))
+        try Data("old".utf8).write(to: target.appendingPathComponent("Contents/Info.plist"))
+        try Data("old".utf8).write(to: target.appendingPathComponent("marker"))
+        try files.createDirectory(at: bundle.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+        try Data("new".utf8).write(to: bundle.appendingPathComponent("Contents/MacOS/patchbay"))
+        let info = [
+            "CFBundleIdentifier": signedID,
+            "CFBundleExecutable": "patchbay",
+            "CFBundleVersion": signedBuild,
+            "CFBundleShortVersionString": "1.1.3",
+            "PatchbayUpdateFeed": channel.rawValue
+        ]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: bundle.appendingPathComponent("Contents/Info.plist"))
+        let zip = root.appendingPathComponent("update.zip")
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-c", "-k", "--keepParent", bundle.path, zip.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        try #require(ditto.terminationStatus == 0)
+        let archive = try Data(contentsOf: zip)
+        let digest = SHA256.hash(data: archive).map { String(format: "%02x", $0) }.joined()
+        let metadata = Data("""
+        {"version":"1.1.3","build":42,"url":"https://github.com/x-ryoppippi/patchbay/releases/download/v1.1.3/Patchbay-macos-arm64.zip","sha256":"\(digest)"}
+        """.utf8)
+        let updater = try #require(AppUpdater(bundle: target, channel: .stable, build: build) { url in
+            let binary = try Data(contentsOf: url.appendingPathComponent("Contents/MacOS/patchbay"))
+            guard binary == Data("new".utf8) else { throw "Rejected test signature" }
+        })
+        let feed = try UpdateFeed.parse(metadata, channel: .stable)
+        try test(Fixture(target: target, archive: archive, metadata: metadata, updater: updater, feed: feed))
+        let remaining = try files.contentsOfDirectory(atPath: target.deletingLastPathComponent().path)
+        #expect(remaining == ["Patchbay.app"])
+    }
+
+    @Test func swapAndRollback() throws {
+        try fixture { f in
+            let feed = try #require(try f.updater.check(data: f.metadata))
+            let staged = try f.updater.stage(feed, archive: f.archive)
+            try staged.install(relaunch: false)
+            #expect(try Data(contentsOf: f.target.appendingPathComponent("Contents/MacOS/patchbay")) == Data("new".utf8))
+            #expect(!files.fileExists(atPath: f.target.appendingPathComponent("marker").path))
+        }
+        try fixture { f in
+            let staged = try f.updater.stage(f.feed, archive: f.archive)
+            #expect(throws: (any Error).self) {
+                try staged.install { _ in throw "Launch failed" }
+            }
+            #expect(try Data(contentsOf: f.target.appendingPathComponent("marker")) == Data("old".utf8))
+        }
+    }
+
+    @Test func rejectChangedTargetOrCandidateAtInstallTime() throws {
+        try fixture { f in
+            let staged = try f.updater.stage(f.feed, archive: f.archive)
+            let parent = f.target.deletingLastPathComponent()
+            let folder = try #require(try files.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
+                .first { $0.lastPathComponent.hasPrefix(".Patchbay-update-") })
+            try Data("changed".utf8).write(to: folder.appendingPathComponent("Patchbay.app/Contents/MacOS/patchbay"))
+            #expect(throws: (any Error).self) { try staged.install(relaunch: false) }
+            #expect(files.fileExists(atPath: f.target.appendingPathComponent("marker").path))
+        }
+        try fixture { f in
+            let staged = try f.updater.stage(f.feed, archive: f.archive)
+            let binary = f.target.appendingPathComponent("Contents/MacOS/patchbay")
+            try Data("more recent".utf8).write(to: binary, options: .atomic)
+            #expect(throws: (any Error).self) { try staged.install(relaunch: false) }
+            #expect(try Data(contentsOf: binary) == Data("more recent".utf8))
+        }
+    }
+
+    @Test func rejectCorruptCrossChannelAndOlderBuilds() throws {
+        try fixture { f in
+            #expect(throws: (any Error).self) { try f.updater.stage(f.feed, archive: Data()) }
+        }
+        for build: UInt64 in [42, 43] {
+            try fixture(build: build) { f in
+                let update = try f.updater.check(data: f.metadata)
+                #expect(update == nil)
+                #expect(throws: (any Error).self) { try f.updater.stage(f.feed, archive: f.archive) }
+            }
+        }
+        try fixture(translocated: true) { f in
+            #expect(f.updater.downloadOnly)
+            #expect(throws: (any Error).self) { try f.updater.stage(f.feed, archive: f.archive) }
+        }
+        for (channel, build, id) in [(UpdateChannel.nightly, "42", PatchbayConstants.bundleID),
+                                     (.stable, "41", PatchbayConstants.bundleID), (.stable, "42", "another.app")] {
+            try fixture(channel: channel, signedBuild: build, signedID: id) { f in
+                #expect(throws: (any Error).self) { try f.updater.stage(f.feed, archive: f.archive) }
+            }
+        }
+    }
+}

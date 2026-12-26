@@ -18,6 +18,10 @@ The Swift bundle (`just build`) is the same for both channels: its `Info.plist` 
 
 Try a bundle locally with `just package` (nightly, ad-hoc signed) or `just package stable "Developer ID Application: …"`; `just package-release <channel>` also notarises and needs the variables below.
 
+The in-app updater runs only in a Developer ID build with the stable or nightly feed. It checks the ZIP checksum, the app and helper identifiers, their signing team, Gatekeeper and the signed channel, version and build. Before exchanging the app directories it repeats verification and checks that the installed copy has not changed. An automatic restart waits for the original process to exit. An explicit quit installs without restarting. A translocated or read-only copy offers the channel's download instead.
+
+The helper is signed as `com.ryoppippi.patchbay.m1ddc`. Run `result/Contents/MacOS/patchbay --verify-helper` to verify it without contacting a display.
+
 ## Release App
 
 1. Install the release GitHub App for this repository with **Contents** and **Pull requests** read/write and **Issues** read permission. Also install it for [`x-ryoppippi/homebrew-tap`](https://github.com/x-ryoppippi/homebrew-tap) with **Contents** read/write permission. Store its client ID and private key as `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY`. The App token lets release pull requests run CI and the release update the tap.

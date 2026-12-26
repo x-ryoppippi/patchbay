@@ -1,0 +1,191 @@
+import CryptoKit
+import Darwin
+import Foundation
+import PatchbayCore
+
+package struct AppUpdater: Sendable {
+    private let bundle: URL
+    private let installed: FileIdentity
+    private let executable: FileIdentity
+    private let metadata: FileIdentity
+    private let channel: UpdateChannel
+    private let build: UInt64
+    private let verify: @Sendable (URL) throws -> Void
+    package let downloadOnly: Bool
+
+    package static func current() -> Self? {
+        let app = Bundle.main
+        guard ProcessInfo.processInfo.environment["PATCHBAY_DISABLE_UPDATES"] != "1",
+              let feed = app.object(forInfoDictionaryKey: "PatchbayUpdateFeed") as? String,
+              let channel = UpdateChannel(rawValue: feed),
+              let version = app.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+              let build = UInt64(version), case .developerID(let team) = CodeSigning.current else { return nil }
+        return Self(bundle: app.bundleURL.resolvingSymlinksInPath(), channel: channel, build: build) { url in
+            guard CodeSigning.verify(url, signedBy: .developerID(team), helper: false),
+                  VerifiedHelper(executable: url.appendingPathComponent("Contents/MacOS/patchbay"), verify: {
+                      CodeSigning.verify($0, signedBy: .developerID(team), helper: true)
+                  }) != nil else { throw "Update signature rejected" }
+            try run("/usr/sbin/spctl", ["--assess", "--type", "execute", url.path], failure: "Gatekeeper rejected the update")
+        }
+    }
+
+    init?(bundle: URL, channel: UpdateChannel, build: UInt64, verify: @escaping @Sendable (URL) throws -> Void) {
+        guard let installed = FileIdentity(bundle, directory: true),
+              let executable = FileIdentity(bundle.appendingPathComponent("Contents/MacOS/patchbay")),
+              let metadata = FileIdentity(bundle.appendingPathComponent("Contents/Info.plist")) else { return nil }
+        self.bundle = bundle
+        self.installed = installed
+        self.executable = executable
+        self.metadata = metadata
+        self.channel = channel
+        self.build = build
+        self.verify = verify
+        downloadOnly = bundle.pathComponents.contains("AppTranslocation")
+            || !FileManager.default.isWritableFile(atPath: bundle.path)
+            || !FileManager.default.isWritableFile(atPath: bundle.deletingLastPathComponent().path)
+    }
+
+    package func check() async throws -> UpdateFeed? {
+        guard let url = URL(string: channel.rawValue) else { throw "Invalid update channel" }
+        return try check(data: await Self.download(url, limit: 16_384, timeout: 60))
+    }
+
+    func check(data: Data) throws -> UpdateFeed? {
+        let feed = try UpdateFeed.parse(data, channel: channel)
+        return feed.build > build ? feed : nil
+    }
+
+    package func stage(_ feed: UpdateFeed) async throws -> StagedUpdate {
+        guard !downloadOnly else { throw "Download only" }
+        let data = try await Self.download(feed.url, limit: 64 * 1024 * 1024, timeout: 900)
+        try Task.checkCancellation()
+        return try stage(feed, archive: data)
+    }
+
+    func stage(_ feed: UpdateFeed, archive: Data) throws -> StagedUpdate {
+        guard !downloadOnly, feed.build > build else { throw "Cannot install this build" }
+        let digest = SHA256.hash(data: archive).map { String(format: "%02x", $0) }.joined()
+        guard digest == feed.sha256.lowercased() else { throw "Update checksum mismatch" }
+        let folder = bundle.deletingLastPathComponent().appendingPathComponent(".Patchbay-update-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        do {
+            let zip = folder.appendingPathComponent("update.zip")
+            try archive.write(to: zip, options: .withoutOverwriting)
+            try Self.run("/usr/bin/tar", ["-xf", zip.path, "-C", folder.path, "Patchbay.app"], failure: "Cannot unpack update")
+            try FileManager.default.removeItem(at: zip)
+            let update = StagedUpdate(folder: folder, updater: self, feed: feed)
+            try validate(update.candidate, feed: feed)
+            return update
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    private func validate(_ url: URL, feed: UpdateFeed) throws {
+        let infoURL = url.appendingPathComponent("Contents/Info.plist")
+        guard FileIdentity(url, directory: true) != nil,
+              FileIdentity(infoURL) != nil,
+              FileIdentity(url.appendingPathComponent("Contents/MacOS/patchbay")) != nil else { throw "Invalid update bundle" }
+        try verify(url)
+        let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: infoURL), format: nil)
+        guard let metadata = info as? [String: Any], feed.matches(metadata, channel: channel, installedBuild: build) else {
+            throw "Update channel or version mismatch"
+        }
+    }
+
+    private static func download(_ url: URL, limit: Int, timeout: TimeInterval) async throws -> Data {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCredentialStorage = nil
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = timeout
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(from: url, delegate: SecureRedirects())
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.url?.scheme == "https", response.expectedContentLength <= limit else { throw "Download failed" }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw "Download too large" }
+            data.append(byte)
+        }
+        return data
+    }
+
+    private final class SecureRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            let host = request.url?.host ?? ""
+            let allowed = host == "github.com" || host.hasSuffix(".githubusercontent.com")
+            completionHandler(allowed && request.url?.scheme == "https" ? request : nil)
+        }
+    }
+
+    private static func run(_ tool: String, _ arguments: [String], failure: String) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw failure }
+    }
+
+    package final class StagedUpdate: Sendable {
+        private let folder: URL
+        private let updater: AppUpdater
+        private let feed: UpdateFeed
+        fileprivate var candidate: URL { folder.appendingPathComponent("Patchbay.app") }
+
+        fileprivate init(folder: URL, updater: AppUpdater, feed: UpdateFeed) {
+            self.folder = folder
+            self.updater = updater
+            self.feed = feed
+        }
+
+        deinit {
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        package func install(relaunch: Bool) throws {
+            try install { url in
+                guard relaunch else { return }
+                let process = Process()
+                process.executableURL = url.appendingPathComponent("Contents/MacOS/patchbay")
+                process.arguments = ["--relaunch-after", String(getpid())]
+                try process.run()
+            }
+        }
+
+        func install(launch: (URL) throws -> Void) throws {
+            let target = updater.bundle
+            try updater.validate(candidate, feed: feed)
+            guard FileIdentity(target, directory: true) == updater.installed,
+                  FileIdentity(target.appendingPathComponent("Contents/MacOS/patchbay")) == updater.executable,
+                  FileIdentity(target.appendingPathComponent("Contents/Info.plist")) == updater.metadata else {
+                throw "Installed app changed"
+            }
+            guard renamex_np(candidate.path, target.path, UInt32(RENAME_SWAP)) == 0 else { throw "Cannot replace Patchbay" }
+            do {
+                try launch(target)
+            } catch {
+                guard renamex_np(candidate.path, target.path, UInt32(RENAME_SWAP)) == 0 else { throw "Restart Patchbay manually" }
+                throw error
+            }
+        }
+    }
+
+    package static func waitForExit(of parent: pid_t) {
+        guard parent > 1, getppid() == parent else { return }
+        let exited = DispatchSemaphore(value: 0)
+        let source = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global())
+        source.setEventHandler { exited.signal() }
+        source.activate()
+        if getppid() == parent { _ = exited.wait(timeout: .now() + 15) }
+        source.cancel()
+    }
+}

@@ -586,7 +586,7 @@ final class PickerContentView: NSView {
             self?.onMsg?(.setting(.openAtLogin(!loginOn)))
         }
         if model.loginItemStatus == .requiresApproval {
-            y = addWarningActionRow(
+            y = addActionRow(
                 "Allow Patchbay in Login Items",
                 buttonTitle: "Open Login Items",
                 palette: palette,
@@ -638,7 +638,7 @@ final class PickerContentView: NSView {
         if model.priorities.hardwareKeys {
             switch model.keyAccess {
             case .needed:
-                y = addWarningActionRow(
+                y = addActionRow(
                     "Needs Accessibility access",
                     buttonTitle: "Allow in System Settings",
                     palette: palette,
@@ -680,6 +680,20 @@ final class PickerContentView: NSView {
             y: y,
             width: width
         ) { [weak self] in self?.onMsg?(.setting(.outputAlert)) }
+
+        if let updates = model.updates {
+            y = addSeparator(palette: palette, y: y + 4, width: width) + 4
+            y = addHeading("Updates", palette: palette, y: y, width: width)
+            y = addSwitchRow(
+                updates.toggleLabel, titleSize: 13, isOn: model.priorities.autoUpdate,
+                palette: palette, y: y, width: width
+            ) { [weak self] in self?.onMsg?(.setting(.automaticUpdates)) }
+            let message = updates.status.label(automatic: model.priorities.autoUpdate)
+            let colour: NSColor = if case .failed = updates.status { palette.warning } else { palette.secondary }
+            y = addActionRow(
+                message, buttonTitle: updates.status.button, colour: colour, palette: palette, y: y, width: width
+            ) { [weak self] in self?.onMsg?(.setting(.updateAction)) }
+        }
 
         y += 4
         y = addSeparator(palette: palette, y: y, width: width)
@@ -768,28 +782,33 @@ final class PickerContentView: NSView {
         return y + 28
     }
 
-    private func addWarningActionRow(
+    private func addActionRow(
         _ message: String,
-        buttonTitle: String,
+        buttonTitle: String?,
+        colour: NSColor? = nil,
         palette: Palette,
         y: CGFloat,
         width: CGFloat,
         action: @escaping () -> Void
     ) -> CGFloat {
-        let btn = HoverRowView(cornerRadius: 5)
-        btn.hoverColor = palette.hover
-        btn.pressColor = palette.press
-        btn.onPress = action
-        let bLbl = makeLabel(buttonTitle, size: 11, weight: .semibold, color: palette.label, alignment: .center)
-        let bw = bLbl.intrinsicContentSize.width + 12
-        btn.frame = NSRect(x: width - bw, y: y + 2, width: bw, height: 22)
-        bLbl.frame = NSRect(x: 0, y: 4, width: bw, height: 14)
-        btn.addSubview(bLbl)
-        document.addSubview(btn)
-
-        let wLbl = makeLabel(message, size: 11, weight: .semibold, color: palette.warning)
-        wLbl.frame = NSRect(x: 16, y: y + 6, width: btn.frame.minX - 24, height: 14)
-        document.addSubview(wLbl)
+        var end = width
+        if let buttonTitle {
+            let button = HoverRowView(cornerRadius: 5)
+            button.hoverColor = palette.hover
+            button.pressColor = palette.press
+            button.onPress = action
+            let title = makeLabel(buttonTitle, size: 11, weight: .semibold, color: palette.label, alignment: .center)
+            let buttonWidth = title.intrinsicContentSize.width + 12
+            button.frame = NSRect(x: width - buttonWidth, y: y + 2, width: buttonWidth, height: 22)
+            title.frame = NSRect(x: 0, y: 4, width: buttonWidth, height: 14)
+            button.addSubview(title)
+            document.addSubview(button)
+            end = button.frame.minX - 8
+        }
+        let label = makeLabel(message, size: 11, weight: .medium, color: colour ?? palette.warning)
+        label.frame = NSRect(x: 16, y: y + 6, width: end - 16, height: 14)
+        label.toolTip = message
+        document.addSubview(label)
         return y + 26
     }
 

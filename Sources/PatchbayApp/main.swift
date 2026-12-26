@@ -174,6 +174,9 @@ private enum AppHolder {
 @MainActor
 private func startMain() {
     let args = Array(CommandLine.arguments.dropFirst())
+    if args.count == 2, args[0] == "--relaunch-after", let parent = pid_t(args[1]) {
+        AppUpdater.waitForExit(of: parent)
+    }
     if args == ["--verify-helper"] {
         exit(DisplayBackendMac.hasVerifiedHelper ? 0 : 1)
     }

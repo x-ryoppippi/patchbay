@@ -35,6 +35,12 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private var displayTimer: Timer?
     private var previousRoutes: [ActiveRoute] = []
     private var audioRefreshQueued = false
+    private var updater: AppUpdater?
+    private var updateTimer: Timer?
+    private var updateTask: Task<Void, Never>?
+    private var stagedUpdate: AppUpdater.StagedUpdate?
+    private var restartToUpdate = false
+    private var terminating = false
 
     override init() {
         let dir = SystemBackendMac.settingsDirectory()
@@ -69,6 +75,7 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
         configureWindows()
         configureCallbacks()
         startBackgroundWatchers()
+        startUpdater()
         scheduleAudioRefresh()
     }
 
@@ -155,12 +162,113 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        activityTimer?.invalidate()
-        activityQueue.async { [audio] in
-            audio.releaseAirPods()
-            DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) }
+        guard !terminating else { return .terminateLater }
+        terminating = true
+        updateTask?.cancel()
+        updateTimer?.invalidate()
+        Task {
+            if let staged = stagedUpdate {
+                stagedUpdate = nil
+                do {
+                    try await Task.detached { [restartToUpdate] in
+                        try staged.install(relaunch: restartToUpdate)
+                    }.value
+                } catch {
+                    if restartToUpdate {
+                        terminating = false
+                        restartToUpdate = false
+                        model.updates?.installationFailed(Self.updateMessage(error))
+                        scheduleUpdates()
+                        if model.shown { renderPicker() }
+                        NSApp.reply(toApplicationShouldTerminate: false)
+                        return
+                    }
+                }
+            }
+            activityTimer?.invalidate()
+            activityQueue.async { [audio] in
+                audio.releaseAirPods()
+                DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
         }
         return .terminateLater
+    }
+
+    private func startUpdater() {
+        Task { [weak self] in
+            let installed = await Task.detached(priority: .utility) { AppUpdater.current() }.value
+            guard let self, !terminating, let installed else { return }
+            updater = installed
+            model.updates = UpdateState(downloadOnly: installed.downloadOnly)
+            scheduleUpdates()
+            if model.shown { renderPicker() }
+        }
+    }
+
+    private func scheduleUpdates() {
+        updateTimer?.invalidate()
+        guard model.priorities.autoUpdate, updater != nil else { return }
+        let timer = Timer(fire: Date(timeIntervalSinceNow: 60), interval: 6 * 60 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.terminating else { return }
+                self.model.checkForUpdates(automatically: true)
+                self.processActions()
+                if self.model.shown { self.renderPicker() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        updateTimer = timer
+    }
+
+    private static func updateMessage(_ error: Error) -> String {
+        if let message = error as? String { return message }
+        return error is URLError ? "Cannot reach GitHub" : "Update failed"
+    }
+
+    private func handleUpdate(_ effect: UpdateEffect) {
+        guard let updater, !terminating else { return }
+        switch effect {
+        case .schedule:
+            scheduleUpdates()
+        case .discard:
+            updateTask?.cancel()
+            stagedUpdate = nil
+        case .check(let request):
+            updateTask = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    guard let feed = try await updater.check() else {
+                        updateProgress(.current, request: request)
+                        return
+                    }
+                    guard model.updates?.accepts(request) == true, !terminating else { return }
+                    if updater.downloadOnly {
+                        updateProgress(.download(feed.url), request: request)
+                        return
+                    }
+                    updateProgress(.downloading, request: request)
+                    let staged = try await updater.stage(feed)
+                    guard model.updates?.accepts(request) == true, !terminating else { return }
+                    stagedUpdate = staged
+                    updateProgress(.ready(feed.version), request: request)
+                } catch {
+                    updateProgress(.failed(Self.updateMessage(error)), request: request)
+                }
+            }
+        case .open(let url):
+            NSWorkspace.shared.open(url)
+        case .install:
+            guard stagedUpdate != nil else { return }
+            restartToUpdate = true
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func updateProgress(_ status: UpdateStatus, request: UInt64) {
+        guard !terminating, model.updates?.accepts(request) == true else { return }
+        model.updateProgress(status, request: request)
+        processActions()
+        if model.shown { renderPicker() }
     }
 
     func openPicker(click: ClickPoint?) {
@@ -199,6 +307,8 @@ final class AppController: NSObject, NSWindowDelegate, NSApplicationDelegate {
     private func processActions() {
         for action in model.takeActions() {
             switch action {
+            case .update(let effect):
+                handleUpdate(effect)
             case .savePriorities:
                 if priorityFile.allowsAutomaticSave {
                     do {

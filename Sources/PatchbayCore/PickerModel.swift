@@ -11,6 +11,8 @@ public enum RowState: Equatable, Sendable {
 }
 
 public enum SettingMsg: Equatable, Sendable {
+    case automaticUpdates
+    case updateAction
     case openAtLogin(Bool)
     case automatic
     case compactRows
@@ -34,6 +36,7 @@ public enum DisplayMsg: Equatable, Sendable {
 }
 
 public enum PickerAction: Equatable, Sendable {
+    case update(UpdateEffect)
     case savePriorities
     case selectDefault(Device)
     case setVolume(device: Device, value: Float)
@@ -87,6 +90,7 @@ public struct PickerModel: Sendable {
     public static let fixtureSony = "08-00-27-10-20-30"
 
     public var version: String = "Version 1.0.0"
+    public var updates: UpdateState?
     public var devices: [Device] = []
     public var selected: Int = 0
     public var dropTarget: (key: String, after: Bool)?
@@ -154,6 +158,7 @@ public struct PickerModel: Sendable {
         model.priorities.audioOpen = false
         model.priorities.displaysOpen = false
         model.settingsOpen = true
+        model.updates = UpdateState(downloadOnly: false)
         model.visibilityOpen = true
         model.shortcutsOpen = true
         return model
@@ -386,6 +391,7 @@ public struct PickerModel: Sendable {
         dropTarget = nil
         bluetooth.clearFailures()
         pendingActions.append(.dismissWindow)
+        installReadyUpdate()
     }
 
     public mutating func movePriority(from: Int, to: Int) {
@@ -490,6 +496,10 @@ public struct PickerModel: Sendable {
             previewOpacity = op
         case .setting(let setting):
             switch setting {
+            case .automaticUpdates:
+                toggleAutomaticUpdates()
+            case .updateAction:
+                performUpdateAction()
             case .openAtLogin(let on):
                 if loginItemStatus == .requiresApproval && on {
                     pendingActions.append(.openLoginItems)
